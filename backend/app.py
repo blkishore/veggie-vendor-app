@@ -36,8 +36,18 @@ load_dotenv()
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"))
 
 app = Flask(__name__)
-allowed_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
-CORS(app, resources={r"/api/*": {"origins": [v.strip() for v in allowed_origins]}})
+_raw_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
+allowed_origins = [v.strip().rstrip("/") for v in _raw_origins if v.strip()]
+CORS(
+    app,
+    resources={
+        r"/api/*": {
+            "origins": allowed_origins,
+            "allow_headers": ["Content-Type", "Authorization"],
+            "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        }
+    },
+)
 
 app.config["SWAGGER"] = {
     "title": "Veggie Vendor Assistant API",
@@ -91,6 +101,7 @@ if not logging.getLogger().handlers:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 app.logger.setLevel(getattr(logging, _LOG_LEVEL, logging.INFO))
+app.logger.info("CORS allowed origins: %s", allowed_origins)
 
 
 @app.before_request
