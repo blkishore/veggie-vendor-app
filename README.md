@@ -176,6 +176,11 @@ S3_PREFIX=veggie-photos
 
 If `R2_PUBLIC_URL` is omitted for a private R2 bucket, the backend serves uploaded images via `/api/uploads/cloud/<key>`.
 
+## Android APK (Capacitor + GitHub Actions)
+
+`.github/workflows/android-apk.yml` automatically builds `frontend/` with `VITE_API_BASE=https://veggie-vendor-app.onrender.com/api`, syncs Capacitor (`frontend/android`), compiles `veggie-vendor.apk`, and publishes it to the `apk-latest` GitHub Release.
+Make sure your Render backend's `CORS_ORIGINS` includes `https://localhost,http://localhost` so the Capacitor WebView can call the API.
+
 ## What's implemented vs. future enhancements
 
 **Working:**
