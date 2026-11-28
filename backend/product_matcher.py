@@ -11,7 +11,19 @@ import re
 
 
 def _normalize(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    return re.sub(r"[\W_]+", " ", (text or "").lower(), flags=re.UNICODE).strip()
+
+
+def _extract_quantity_hint(chunk: str) -> float | None:
+    """Pull a numeric quantity hint from a chunk like 'thakkali 2kg' or '0.5 kg onion'."""
+    match = re.search(r"(\d+(?:\.\d+)?)", chunk or "")
+    if not match:
+        return None
+    try:
+        value = float(match.group(1))
+    except ValueError:
+        return None
+    return value if value > 0 else None
 
 
 class ProductMatcher:
@@ -25,7 +37,11 @@ class ProductMatcher:
         if not query:
             return 0.0
 
-        aliases = [product.get("name", "")] + (
+        aliases = [
+            product.get("name", ""),
+            product.get("name_ta", "") or "",
+            product.get("name_hi", "") or "",
+        ] + (
             [alias.strip() for alias in (product.get("common_spellings")
                                          or "").split(",") if alias.strip()]
         )
@@ -73,9 +89,18 @@ class ProductMatcher:
         matched = []
         for chunk in chunks:
             best = self.match(chunk, top_k=1)
+            quantity_hint = _extract_quantity_hint(chunk)
             if best and best[0]["confidence"] >= min_confidence:
-                matched.append({"input_text": chunk, **best[0]})
+                matched.append({
+                    "input_text": chunk,
+                    "quantity_hint": quantity_hint,
+                    **best[0],
+                })
             else:
-                matched.append(
-                    {"input_text": chunk, "product": None, "confidence": 0})
+                matched.append({
+                    "input_text": chunk,
+                    "quantity_hint": quantity_hint,
+                    "product": None,
+                    "confidence": 0,
+                })
         return matched

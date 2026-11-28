@@ -54,6 +54,7 @@ class Vendor(db.Model):
     profile_photo = db.Column(db.String(200))
     trust_score = db.Column(db.Float, default=5.0)
     timezone = db.Column(db.String(64), default="Asia/Kolkata")
+    upi_id = db.Column(db.String(100))
     created_at = db.Column(
         db.DateTime, default=lambda: datetime.now(timezone.utc))
 
@@ -77,6 +78,8 @@ class Vendor(db.Model):
             "rating": float(self.rating) if self.rating is not None else None,
             "profile_photo": self.profile_photo,
             "trust_score": self.trust_score,
+            "timezone": self.timezone,
+            "upi_id": self.upi_id,
         }
 
 
@@ -130,6 +133,9 @@ class Product(db.Model):
 
 class VendorProduct(db.Model):
     __tablename__ = "vendor_products"
+    __table_args__ = (
+        db.UniqueConstraint("vendor_id", "product_id", name="uq_vendor_product"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     vendor_id = db.Column(db.Integer, db.ForeignKey(
@@ -148,6 +154,9 @@ class VendorProduct(db.Model):
             "vendor_id": self.vendor_id,
             "product_id": self.product_id,
             "product_name": self.product.name if self.product else None,
+            "product_name_ta": self.product.name_ta if self.product else None,
+            "product_name_hi": self.product.name_hi if self.product else None,
+            "unit": self.product.unit if self.product else "unit",
             "price": self.price,
             "available": bool(self.available),
             "stock": self.stock,
@@ -160,6 +169,12 @@ class DailyStock(db.Model):
     profit/loss calculation and the training data for demand prediction."""
 
     __tablename__ = "daily_stock"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "vendor_id", "product_id", "stock_date",
+            name="uq_daily_stock_vendor_product_date",
+        ),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     vendor_id = db.Column(db.Integer, db.ForeignKey(
@@ -195,7 +210,11 @@ class DailyStock(db.Model):
         return {
             "id": self.id,
             "vendor_id": self.vendor_id,
+            "product_id": self.product_id,
             "product": self.product.name if self.product else None,
+            "product_ta": self.product.name_ta if self.product else None,
+            "product_hi": self.product.name_hi if self.product else None,
+            "unit": self.product.unit if self.product else None,
             "stock_date": self.stock_date.isoformat(),
             "purchased_qty": self.purchased_qty,
             "unit_cost": self.unit_cost,
@@ -227,7 +246,8 @@ class DemandRequest(db.Model):
     status = db.Column(db.String(20), default="pending")
     payment_status = db.Column(
         db.String(20), default="unpaid")  # unpaid, token_paid
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     buyer = db.relationship("Buyer")
     product = db.relationship("Product")
@@ -237,7 +257,11 @@ class DemandRequest(db.Model):
             "id": self.id,
             "buyer_name": self.buyer.name if self.buyer else None,
             "vendor_id": self.vendor_id,
+            "product_id": self.product_id,
             "product": self.product.name if self.product else None,
+            "product_ta": self.product.name_ta if self.product else None,
+            "product_hi": self.product.name_hi if self.product else None,
+            "unit": self.product.unit if self.product else None,
             "quantity": self.quantity,
             "requested_for_date": self.requested_for_date.isoformat(),
             "status": self.status,
@@ -279,7 +303,8 @@ class Order(db.Model):
     mode = db.Column(db.String(20), default="pickup")  # pickup, delivery
     # pending, accepted, fulfilled, cancelled
     status = db.Column(db.String(20), default="pending")
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     items = db.relationship("OrderItem", backref="order", lazy=True)
     buyer = db.relationship("Buyer")
@@ -289,6 +314,7 @@ class Order(db.Model):
             "id": self.id,
             "vendor_id": self.vendor_id,
             "buyer_id": self.buyer_id,
+            "buyer_name": self.buyer.name if self.buyer else None,
             "total_amount": self.total_amount,
             "mode": self.mode,
             "status": self.status,
@@ -316,6 +342,58 @@ class OrderItem(db.Model):
             "order_id": self.order_id,
             "product_id": self.product_id,
             "product_name": self.product.name if self.product else None,
+            "product_name_ta": self.product.name_ta if self.product else None,
+            "product_name_hi": self.product.name_hi if self.product else None,
+            "unit": self.product.unit if self.product else None,
             "quantity": self.quantity,
             "unit_price": self.unit_price,
+        }
+
+
+class VendorPhoto(db.Model):
+    __tablename__ = "vendor_photos"
+
+    id = db.Column(db.Integer, primary_key=True)
+    vendor_id = db.Column(db.Integer, db.ForeignKey("vendors.id"), nullable=False)
+    caption = db.Column(db.String(200))
+    url = db.Column(db.String(500), nullable=False)
+    filename = db.Column(db.String(255))
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "vendor_id": self.vendor_id,
+            "caption": self.caption,
+            "url": self.url,
+            "created_at": self.created_at.isoformat(),
+        }
+
+
+class KnowledgeChunk(db.Model):
+    """Chunked domain knowledge for Hybrid RAG (dense vector + full-text + RRF)."""
+
+    __tablename__ = "knowledge_chunks"
+
+    id = db.Column(db.Integer, primary_key=True)
+    doc_id = db.Column(db.String(80), nullable=False)
+    chunk_index = db.Column(db.Integer, nullable=False, default=0)
+    title = db.Column(db.String(200), nullable=False)
+    category = db.Column(db.String(60), nullable=False, default="general")
+    content = db.Column(db.Text, nullable=False)
+    embedding = db.Column(db.JSON)
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "doc_id": self.doc_id,
+            "chunk_index": self.chunk_index,
+            "title": self.title,
+            "category": self.category,
+            "content": self.content,
         }

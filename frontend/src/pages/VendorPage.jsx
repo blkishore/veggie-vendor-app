@@ -1,7 +1,7 @@
 import { useNavigate, useOutletContext } from "react-router-dom";
 import VendorDashboard from "./VendorDashboard.jsx";
 
-export default function VendorPage() {
+export default function VendorPage({ activeTab = "overview" }) {
   const { auth } = useOutletContext() || {};
   const navigate = useNavigate();
   const vendor = auth?.profile;
@@ -26,6 +26,7 @@ export default function VendorPage() {
       vendorName={vendor.name}
       user={auth.user}
       profile={vendor}
+      activeTab={activeTab}
       onBack={() => navigate("/")}
     />
   );

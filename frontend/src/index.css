@@ -525,6 +525,7 @@ a {
 }
 
 button.primary,
+label.primary,
 .confirm-button {
   display: inline-flex;
   min-height: 44px;
@@ -783,9 +784,108 @@ button.ghost.small {
 
 .status-pill.confirmed,
 .status-pill.completed,
-.status-pill.accepted {
+.status-pill.accepted,
+.status-pill.fulfilled {
   background: var(--green-100);
   color: var(--green-800);
+}
+
+.mode-tabs {
+  display: inline-flex;
+  gap: 8px;
+  padding: 5px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+}
+
+.mode-tab {
+  min-height: 38px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.mode-tab.active {
+  background: var(--green-900);
+  color: #fff;
+}
+
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--green-900);
+}
+
+.settings-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 8px;
+}
+
+.order-card-stack {
+  flex-wrap: wrap;
+}
+
+.btn-compact {
+  min-height: 38px !important;
+  padding: 7px 13px !important;
+}
+
+.lang-switcher {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.lang-btn {
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.lang-btn.active {
+  background: var(--green-100);
+  color: var(--green-900);
+}
+
+.qr-box {
+  display: inline-flex;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.gallery-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .status-pill.cancelled,

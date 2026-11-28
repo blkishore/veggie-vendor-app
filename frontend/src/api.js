@@ -1,5 +1,6 @@
-const BASE = import.meta.env.VITE_API_BASE || "/api";
-let authToken = localStorage.getItem("authToken") || null;
+const BASE = (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE) || "/api";
+const storage = typeof localStorage !== "undefined" ? localStorage : null;
+let authToken = storage?.getItem("authToken") || null;
 
 const errorMessages = {
   invalid_credentials: "That phone number and password don't match. Please try again.",
@@ -8,9 +9,15 @@ const errorMessages = {
   user_not_found: "We couldn't find your account. Please sign in again.",
   forbidden: "You don't have permission to do that.",
   product_unavailable: "One of the products in this order is no longer available. Review your order and try again.",
+  insufficient_stock: "One of the items doesn't have enough stock left. Lower the quantity and try again.",
   product_not_found: "That product is no longer in the catalog. Refresh the list and try again.",
   vendor_not_found: "That vendor is no longer available. Choose another vendor and try again.",
+  buyer_not_found: "We couldn't find that customer. Refresh the list and try again.",
   order_not_found: "We couldn't find that order. Refresh the page and try again.",
+  demand_request_not_found: "We couldn't find that pre-order request. Refresh and try again.",
+  invalid_transition: "That order status can't be changed like that anymore. Refresh to see the latest status.",
+  invalid_mode: "Please choose a valid option and try again.",
+  invalid_status: "Please choose a valid status.",
   "phone already registered": "That phone number is already registered. Try signing in instead.",
   "phone and password are required": "Enter your phone number and password to continue.",
   "name, phone, password and role are required": "Complete all required fields to create your account.",
@@ -29,10 +36,11 @@ export class ApiError extends Error {
 
 function setAuthToken(token) {
   authToken = token;
+  if (!storage) return;
   if (token) {
-    localStorage.setItem("authToken", token);
+    storage.setItem("authToken", token);
   } else {
-    localStorage.removeItem("authToken");
+    storage.removeItem("authToken");
   }
 }
 
@@ -49,16 +57,18 @@ function getErrorMessage(body, status) {
 }
 
 async function request(path, options = {}) {
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers = {
-    "Content-Type": "application/json",
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    ...(options.headers || {}),
   };
 
   let res;
   try {
     res = await fetch(`${BASE}${path}`, {
-      headers,
       ...options,
+      headers,
     });
   } catch (error) {
     if (error instanceof TypeError) {
@@ -92,28 +102,45 @@ export const api = {
   me: () => request("/auth/me"),
 
   listVendors: () => request("/vendors"),
-  listNearbyVendors: (lat, lng, radius_km = 5) => request(`/vendors/nearby?lat=${lat}&lng=${lng}&radius_km=${radius_km}`),
+  listNearbyVendors: (lat, lng, radius_km = 5) =>
+    request(`/vendors/nearby?lat=${lat}&lng=${lng}&radius_km=${radius_km}`),
   listBuyers: () => request("/buyers"),
   getProducts: () => request("/products"),
   getVendor: (vendorId) => request(`/vendors/${vendorId}`),
+  updateVendor: (vendorId, payload) =>
+    request(`/vendors/${vendorId}`, { method: "PATCH", body: JSON.stringify(payload) }),
 
   addStockEntry: (payload) =>
     request("/stock", { method: "POST", body: JSON.stringify(payload) }),
+  copyPreviousStock: (vendorId, payload = {}) =>
+    request(`/vendors/${vendorId}/stock/copy-previous`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getVendorQrUrl: (vendorId, baseUrl) =>
+    `${BASE}/vendors/${vendorId}/qr.svg${baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : ""}`,
   getStock: (vendorId, date) =>
     request(`/vendors/${vendorId}/stock?date=${date}`),
   getSummary: (vendorId, date) =>
     request(`/vendors/${vendorId}/summary?date=${date}`),
 
+  matchProducts: (text) =>
+    request("/match-products", { method: "POST", body: JSON.stringify({ text }) }),
   submitDemand: (payload) =>
     request("/demand", { method: "POST", body: JSON.stringify(payload) }),
+  getMyDemand: () => request("/demand"),
   createOrder: (payload) =>
     request("/orders", { method: "POST", body: JSON.stringify(payload) }),
+  getMyOrders: () => request("/orders"),
   getVendorCatalog: (vendorId) => request(`/vendors/${vendorId}/catalog`),
   upsertVendorProduct: (vendorId, payload) =>
     request(`/vendors/${vendorId}/catalog`, { method: "POST", body: JSON.stringify(payload) }),
   getVendorOrders: (vendorId) => request(`/vendors/${vendorId}/orders`),
-  updateOrderStatus: (orderId, status) =>
-    request(`/orders/${orderId}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  updateOrderStatus: (orderId, status, extra = {}) =>
+    request(`/orders/${orderId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, ...extra }),
+    }),
   getVendorDemand: (vendorId, date) =>
     request(`/vendors/${vendorId}/demand?date=${date}`),
   getProcurementList: (vendorId, date) =>
@@ -123,20 +150,96 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ token_paid: tokenPaid }),
     }),
+  getTransactions: (vendorId) => request(`/vendors/${vendorId}/transactions`),
+  recordTransaction: (payload) =>
+    request("/transactions", { method: "POST", body: JSON.stringify(payload) }),
+  getVendorPhotos: (vendorId) => request(`/vendors/${vendorId}/photos`),
+  uploadVendorPhotoFile: (vendorId, file, caption = "") => {
+    const form = new FormData();
+    form.append("file", file);
+    if (caption) form.append("caption", caption);
+    return request(`/vendors/${vendorId}/photos`, { method: "POST", body: form });
+  },
+  addVendorPhotoUrl: (vendorId, url, caption = "") =>
+    request(`/vendors/${vendorId}/photos`, {
+      method: "POST",
+      body: JSON.stringify({ url, caption }),
+    }),
+  deleteVendorPhoto: (vendorId, photoId) =>
+    request(`/vendors/${vendorId}/photos/${photoId}`, { method: "DELETE" }),
+  askAssistant: (vendorId, question, threadId = null) =>
+    request(`/vendors/${vendorId}/assistant`, {
+      method: "POST",
+      body: JSON.stringify({ question, ...(threadId ? { thread_id: threadId } : {}) }),
+    }),
+  resumeAssistant: (vendorId, threadId, approved, tokenPaid = false) =>
+    request(`/vendors/${vendorId}/assistant/resume`, {
+      method: "POST",
+      body: JSON.stringify({ thread_id: threadId, approved, token_paid: tokenPaid }),
+    }),
+  streamAssistant: async (vendorId, question, onEvent) => {
+    const res = await fetch(`${BASE}/vendors/${vendorId}/assistant/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
+      body: JSON.stringify({ question }),
+    });
+    if (!res.ok) {
+      let body = null;
+      try { body = await res.json(); } catch {}
+      throw new ApiError(getErrorMessage(body, res.status), res.status, body?.error);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() || "";
+      for (const frame of frames) {
+        let eventName = "message";
+        let dataLine = "";
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+        }
+        if (dataLine) {
+          onEvent(eventName, JSON.parse(dataLine));
+        }
+      }
+    }
+  },
+  getAnomalies: (vendorId) => request(`/vendors/${vendorId}/anomalies`),
+  getEvaluation: (vendorId) => request(`/vendors/${vendorId}/eval`),
+  resolveAssetUrl: (url) => {
+    if (!url) return "";
+    if (url.startsWith("http://") || url.startsWith("https://")) return url;
+    if (url.startsWith("/api/") && BASE.startsWith("http")) {
+      return `${BASE.replace(/\/api\/?$/, "")}${url}`;
+    }
+    return url;
+  },
 };
 
 export function formatINR(amount) {
-    const value = Number(amount);
-    if (!Number.isFinite(value)) return "—";
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: "INR",
-      maximumFractionDigits: 2,
-    }).format(value);
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(value);
 }
 
 export function todayISO(offsetDays = 0) {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
-  return d.toISOString().split("T")[0];
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }

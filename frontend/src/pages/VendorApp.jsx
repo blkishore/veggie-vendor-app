@@ -1,49 +1,19 @@
-import { useEffect, useState } from "react";
 import { Outlet, useNavigate } from "react-router-dom";
 import AppHeader from "../components/AppHeader.jsx";
 import AuthPage from "./AuthPage.jsx";
-import { api } from "../api.js";
+import { useAuth } from "../context/AuthContext.jsx";
 
 export default function VendorApp() {
-  const [auth, setAuth] = useState(null);
-  const [checking, setChecking] = useState(api.hasAuthToken());
-  const [sessionError, setSessionError] = useState(null);
+  const { auth, checkingSession, sessionError, login, logout } = useAuth();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    let active = true;
-    async function restoreSession() {
-      if (!api.hasAuthToken()) {
-        setChecking(false);
-        return;
-      }
-      try {
-        const payload = await api.me();
-        if (active) setAuth(payload);
-      } catch (error) {
-        if (!active) return;
-        if (error.status === 401) api.setAuthToken(null);
-        else setSessionError(error.message);
-      } finally {
-        if (active) setChecking(false);
-      }
-    }
-    restoreSession();
-    return () => {
-      active = false;
-    };
-  }, []);
-
   function handleLogin(payload) {
-    setAuth(payload);
-    setSessionError(null);
-    if (payload?.user?.role === "vendor") navigate("/vendor/main");
+    login(payload);
+    if (payload?.user?.role === "vendor") navigate("/vendor/overview");
   }
 
   function handleLogout() {
-    api.setAuthToken(null);
-    setAuth(null);
-    setSessionError(null);
+    logout();
     navigate("/");
   }
 
@@ -52,7 +22,7 @@ export default function VendorApp() {
   return (
     <div className="app-shell">
       <AppHeader user={auth?.user} onLogout={handleLogout} />
-      {checking ? (
+      {checkingSession ? (
         <div className="loading-state" role="status">
           <span className="loading-spinner" aria-hidden="true" />
           Checking your account…

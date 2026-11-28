@@ -26,7 +26,7 @@ export default function RoleSelector({ user }) {
           </div>
           <button
             className="primary"
-            onClick={() => navigate(isVendor ? "/vendor/dashboard" : "/customer")}
+            onClick={() => navigate(isVendor ? "/vendor/overview" : "/customer/main")}
           >
             {isVendor ? "Open dashboard" : "Start an order"}
           </button>

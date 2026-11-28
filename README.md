@@ -1,41 +1,85 @@
 # Veggie Vendor
 
 A vendor and customer application for local produce businesses. It includes:
-- Vendor daily purchase/sale entry → auto profit/loss
-- **The demand loop**: buyers submit "tomorrow's list" → app aggregates it →
-  blended with an AI walk-in-demand prediction → vendor's procurement list
-- Fuzzy product matching (difflib) so buyers can type free-form text instead
-  of picking from an exact dropdown
-- Swagger/OpenAPI docs for the whole API
-- Dockerized (Postgres + Flask + React), with a pytest suite
+- Vendor daily purchase/sale entry → auto profit/loss, "copy yesterday's items", and offline PWA sync queue
+- **The demand loop**: buyers submit "tomorrow's list" (typed or voice input in English, Tamil, Hindi, or transliterations) → app aggregates pre-orders → blended with de-duplicated walk-in demand (heuristic or Ridge ML forecaster once 21+ days of history exist) → vendor's procurement list with wastage risk & purchase ranges
+- Order fulfillment auto-syncing into daily stock and UPI/cash payment logs
+- Bilingual UI (`EN / தமிழ் / हिन्दी`) and Unicode + Latin fuzzy product matching (`difflib`)
+- Scannable vendor cart QR deep links, mobile cart GPS updates, persistent photo uploads, and a grounded Market Assistant (`/api/vendors/<id>/assistant`, with optional Ollama integration)
+- Swagger/OpenAPI docs for the API, versioned DB migrations, and Dockerized Postgres + Flask + React
 
 ## Structure
 
 ```
 backend/
   app.py                 routes + Swagger UI at /api/docs/
-  models.py               DB schema (SQLite locally, Postgres in Docker)
-  demand_prediction.py     weighted-average demand forecast
-  product_matcher.py       character n-gram and common-spelling fuzzy matching
-  seed.py                  sample vendor, buyers, products, 30 days of history
-  tests/                   pytest suite (run with `pytest`)
+  wsgi.py                Gunicorn entrypoint (runs migrations + empty-DB seed)
+  models.py              DB schema (SQLite locally, Postgres in Docker)
+  migrations.py          idempotent schema migrations (SQLite & PostgreSQL)
+  demand_prediction.py   de-duplicated heuristic + pure-Python Ridge ML forecast
+  product_matcher.py     Unicode + transliteration fuzzy matching & qty hints
+  qr_svg.py              pure-Python QR SVG generator for vendor cart deep links
+  assistant.py           grounded profit/wastage/procurement Q&A (optional Ollama)
+  seed.py                sample vendors, buyers, products, 30 days of history
+  tests/                 pytest suite (21 tests)
   Dockerfile
-frontend/    React (Vite) app
-  src/pages/VendorDashboard.jsx
-  src/pages/BuyerList.jsx
+frontend/                React (Vite + PWA) app
+  src/context/           AuthContext + LanguageContext (EN / தமிழ் / हिन्दी)
+  src/utils/             IndexedDB offline stock queue & localization helpers
+  src/pages/             Vendor workspace, Customer ordering & Tomorrow's list
+  tests/                 Node unit tests (`npm test`, 4 tests)
   Dockerfile
-docker-compose.yml         wires Postgres + backend + frontend together
+.github/workflows/ci.yml CI workflow for backend tests, wsgi check & frontend build
+docker-compose.yml       wires Postgres + backend + frontend together
 ```
 
 ## Run locally (no Docker)
 
+### Quick start (using existing `backend/venv`)
+
 Start the backend in one PowerShell terminal:
 ```powershell
 cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+.\venv\Scripts\Activate.ps1
+python app.py
+```
+
+Start the frontend in a second PowerShell terminal:
+```powershell
+cd frontend
+npm run dev   # or: npm start
+```
+Open `http://localhost:5173/`. Vite proxies `/api` requests to the local
+backend at `127.0.0.1:5000`.
+
+### First-time setup (fresh clone)
+
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python app.py
+```
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+### Production-style local run (Gunicorn + built preview)
+
+Backend (Linux/macOS/Docker; on Windows use `python app.py` or Docker):
+```bash
+cd backend
+JWT_SECRET_KEY=replace-with-a-long-random-secret gunicorn --bind 0.0.0.0:5000 wsgi:app
+```
+
+Frontend:
+```powershell
+cd frontend
+npm run build
+npm run preview -- --port 5173
 ```
 
 Direct local runs generate a temporary JWT key automatically, so no additional
@@ -46,18 +90,9 @@ secret, and save it. The backend loads this file automatically; `.env` is
 ignored by Git and should never be committed.
 
 The backend is available at `http://127.0.0.1:5000`; API documentation is at
-`http://127.0.0.1:5000/api/docs/`. On an empty database, the app creates a
-small demo catalog automatically. For the larger sample dataset, see the
-seed warning below.
-
-Start the frontend in a second terminal:
-```powershell
-cd frontend
-npm ci
-npm run dev
-```
-Open `http://localhost:5173/`. Vite proxies `/api` requests to the local
-backend at `127.0.0.1:5000`.
+`http://127.0.0.1:5000/api/docs/`. On an empty database, the app runs migrations
+and creates a small demo catalog automatically. For the larger sample dataset,
+see the seed warning below.
 
 The built-in demo account credentials are intended for local development
 only: vendor `9840000001` / `vendorpass`; customer `9840000002` / `buyerpass`.
@@ -71,10 +106,11 @@ only: vendor `9840000001` / `vendorpass`; customer `9840000002` / `buyerpass`.
 ```bash
 docker compose up --build
 ```
-This starts Postgres, runs the backend against it (`DATABASE_URL` is set in
-`docker-compose.yml`), and serves the built frontend. To populate the database
-with the larger sample dataset on a fresh setup, run the seed command once.
-It is destructive if the database already contains data.
+This starts Postgres, boots Gunicorn via `wsgi.py` (which runs migrations and
+populates the initial demo catalog if empty), and serves the built frontend. To
+populate the database with the larger 30-day sample dataset on a fresh setup,
+run the seed command once. It is destructive if the database already contains
+data.
 
 ```bash
 docker compose exec backend python seed.py
@@ -82,10 +118,18 @@ docker compose exec backend python seed.py
 
 ## Run the tests
 
-```bash
+Backend (`21` tests):
+```powershell
 cd backend
 pip install -r requirements.txt
 pytest tests/ -v
+```
+
+Frontend (`4` unit tests + production build):
+```powershell
+cd frontend
+npm test
+npm run build
 ```
 
 ## Try the fuzzy product matcher
@@ -93,76 +137,41 @@ pytest tests/ -v
 ```bash
 curl -X POST http://127.0.0.1:5000/api/match-products \
   -H "Content-Type: application/json" \
-  -d '{"text":"thakkali 2kg, konjam vengayam, kothamalli"}'
+  -d '{"text":"thakkali 2kg, konjam vengayam, தக்காளி 1kg, प्याज"}'
 ```
-Note the real constraint documented in `product_matcher.py`: character
-n-gram matching only works within the same script. It correctly matches
-"thakkali" → Tomato because that Latin-script spelling is registered in
-`common_spellings`, but it cannot bridge native Tamil Unicode text to
-English on its own — that needs either a transliteration table or a
-multilingual embedding model.
+`product_matcher.py` matches English names, Latin-script transliterations in
+`common_spellings` (like `"thakkali"` → Tomato), and native Tamil/Hindi Unicode
+names (`name_ta`, `name_hi`), while extracting numeric `quantity_hint` values.
 
-## Hands-on skill map for this codebase
+## Optional LLM for the Market Assistant & Tier-3 Text-to-SQL
 
-| Skill | Where it lives here | Status |
-|---|---|---|
-| Docker | `backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml` | Built, YAML-validated (Docker itself needs to run on your machine to fully verify) |
-| PostgreSQL | `docker-compose.yml` db service + `DATABASE_URL` env var | Built — swap is a connection string, no code changes |
-| Pytest | `backend/tests/` | Built, 12 tests passing |
-| Fuzzy matching | `backend/product_matcher.py` | Built, tested, live-verified |
-| LangGraph | Not yet built — see below | Next step |
-| PyTorch | Not yet built — see below | Next step |
-| Databricks | Not yet built — see below | Next step |
-| AWS free tier | Not yet built — see below | Next step |
+By default, `POST /api/vendors/<id>/assistant` answers questions deterministically
+from live profit, 7-day wastage, anomaly detection, Hybrid RAG, and Text-to-SQL tools.
+To enable live generative synthesis and LLM-backed Tier-3 Text-to-SQL:
 
-### LangGraph — next step (free, ~1 week)
-Build a small agent with tools that call your own API:
-- Tool 1: `get_procurement_list(vendor_id, date)` → calls `/api/vendors/<id>/procurement-list`
-- Tool 2: `get_profit_summary(vendor_id, date)` → calls `/api/vendors/<id>/summary`
-- Graph: a single ReAct-style node that decides which tool(s) to call based
-  on a vendor's natural-language question ("why should I buy more onions
-  tomorrow than usual?"), then composes an answer from the tool results.
-- Runs entirely locally against your own Flask API — no paid LLM API
-  required if you point it at a local model via Ollama, or use a free-tier
-  API key from any provider that offers one.
+**Option 1 — Google Gemini free tier (recommended):**
+```env
+GEMINI_API_KEY=your-google-ai-studio-key
+GEMINI_MODEL=gemini-2.5-flash
+```
 
-### PyTorch — next step (free, ~2-3 weeks)
-Replace `demand_prediction.py`'s heuristic with a small regression model:
-- Features: day-of-week (one-hot), rolling 7-day average, days since last
-  purchase of that product
-- Target: `sold_qty`
-- A 2-layer `nn.Linear` model trained on the same `daily_stock` table is
-  enough to practice the training loop, loss function, and optimizer —
-  the point is the workflow, not model complexity.
-- Keep the existing pandas heuristic as a fallback for cold-start vendors
-  with no history yet (this is a legitimate production pattern, not a cop-out).
+**Option 2 — Local Ollama (matching `config.yaml`):**
+```bash
+OLLAMA_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen2.5-coder:3b
+```
 
-### Databricks Community Edition — next step (free, ~2-3 weeks)
-- Export `daily_stock` as CSV (`sqlite3 veggie_app.db ".mode csv" ".output stock.csv" "SELECT * FROM daily_stock;"`)
-- Sign up for Databricks Community Edition (free, no card)
-- Load the CSV, practice PySpark `groupBy`/`window` operations computing
-  the same profit/loss and demand aggregations you already built in
-  Flask/pandas — same logic, different engine, which is exactly the
-  transferable skill interviewers are checking for.
+## What's implemented vs. future enhancements
 
-### AWS free tier — next step (free tier only, ~3-4 weeks)
-- **S3** (free tier, 12 months): store buyer-uploaded photos of handwritten
-  lists (an alternate submission channel beyond WhatsApp/app)
-- **Lambda** (always-free tier): host the WhatsApp Business API webhook
-  that receives buyer messages and calls your `/api/demand` endpoint —
-  this is genuinely how you'd deploy that integration in production anyway
-- Stay strictly within free-tier limits: S3 free tier is 5GB, Lambda's
-  always-free tier is 1M requests/month — nowhere close to what a learning
-  project generates
+**Working:**
+- Account registration/sign-in, shared Auth context, role-scoped vendor and customer workspaces
+- Bilingual UI (`EN / தமிழ் / हिन्दी`) and Unicode + transliteration fuzzy product matching
+- Vendor catalog management (pricing, stock tracking, availability toggles), order lifecycle (`pending` → `accepted` → `fulfilled` / `cancelled`) with automatic stock deduction and `DailyStock` / `Transaction` sync
+- Daily P&L summary, copy-previous-day stock shortcut, and offline-first `IndexedDB` stock sync queue
+- Customer pickup/delivery ordering, nearby GPS vendor discovery, UPI pay deep links (`upi://pay`), WhatsApp order sharing (`wa.me`), voice-to-list input (Web Speech API), and "Tomorrow's list" pre-orders
+- Scannable vendor cart QR codes (`/api/vendors/<id>/qr.svg`), persistent produce photo uploads (`/api/vendors/<id>/photos`), idempotent schema migrations, optional pagination, de-duplicated procurement forecasting (heuristic + pure-Python Ridge ML), Market Assistant Q&A, Swagger docs, CI workflow, and backend/frontend test suites
 
-## What's stubbed vs. real
-
-**Working:** account registration and sign-in, vendor and customer workspaces,
-vendor product listings, pickup orders, profit/loss, the demand loop,
-procurement suggestions, fuzzy product matching, Swagger docs, pytest suite,
-and Docker/Postgres config.
-
-**Not implemented yet:** persistent photo uploads, vendor availability
-controls, voice input (Whisper/Google STT), WhatsApp integration, UPI payments,
-push notifications, LangGraph agent, PyTorch forecasting model, Databricks
-pipeline, and AWS deployment.
+**Future enhancements:**
+- External WhatsApp Business webhook integration and push notifications
+- S3 cloud object storage adapter for multi-instance photo hosting (currently saves to local `UPLOAD_DIR`)
+- Databricks / PySpark batch analytics pipeline

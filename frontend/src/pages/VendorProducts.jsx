@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, formatINR } from "../api.js";
+import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 
-const initialForm = { product_id: "", price: "", stock: "" };
+const initialForm = { product_id: "", price: "", stock: "", available: true };
 
 export default function VendorProducts({ vendorId }) {
+  const { lang } = useLanguage();
   const [catalog, setCatalog] = useState([]);
   const [products, setProducts] = useState([]);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState(null);
   const [form, setForm] = useState(initialForm);
 
   const load = useCallback(async () => {
@@ -41,7 +44,7 @@ export default function VendorProducts({ vendorId }) {
       await api.upsertVendorProduct(vendorId, {
         product_id: Number(form.product_id),
         price: Number(form.price),
-        available: true,
+        available: form.available,
         ...(form.stock !== "" && { stock: Number(form.stock) }),
       });
       setForm(initialForm);
@@ -54,12 +57,44 @@ export default function VendorProducts({ vendorId }) {
     }
   }
 
+  async function toggleAvailability(item) {
+    setError(null);
+    setNotice(null);
+    setTogglingId(item.id);
+    try {
+      await api.upsertVendorProduct(vendorId, {
+        product_id: item.product_id,
+        price: item.price,
+        available: !item.available,
+      });
+      setNotice(`${item.product_name} marked as ${!item.available ? "available" : "unavailable"}.`);
+      await load();
+    } catch (toggleError) {
+      setError(toggleError.message);
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  function startEdit(item) {
+    setForm({
+      product_id: String(item.product_id),
+      price: String(item.price),
+      stock: item.stock != null ? String(item.stock) : "",
+      available: Boolean(item.available),
+    });
+    setNotice(null);
+    setError(null);
+  }
+
+  const unitById = new Map(products.map((p) => [p.id, p.unit]));
+
   return (
     <div>
       <div className="section-header">
         <div>
           <h3>Product catalog</h3>
-          <span className="small-note">Set the price and availability customers see.</span>
+          <span className="small-note">Set the price, stock, and availability customers see.</span>
         </div>
       </div>
       {error && <div className="status-message error" role="alert">{error}</div>}
@@ -82,7 +117,9 @@ export default function VendorProducts({ vendorId }) {
                 >
                   <option value="" disabled>Select a product</option>
                   {products.map((product) => (
-                    <option key={product.id} value={product.id}>{product.name} ({product.unit})</option>
+                    <option key={product.id} value={product.id}>
+                      {getLocalizedName(product, lang)} ({product.unit})
+                    </option>
                   ))}
                 </select>
               </div>
@@ -114,9 +151,24 @@ export default function VendorProducts({ vendorId }) {
                 />
               </div>
             </div>
-            <button className="primary" type="submit" disabled={saving || loading}>
-              {saving ? "Saving listing…" : "Save listing"}
-            </button>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={form.available}
+                onChange={(event) => setForm({ ...form, available: event.target.checked })}
+              />
+              <span>Visible and available for customer orders</span>
+            </label>
+            <div className="button-row" style={{ marginTop: "14px" }}>
+              <button className="primary" type="submit" disabled={saving || loading}>
+                {saving ? "Saving listing…" : "Save listing"}
+              </button>
+              {form.product_id && (
+                <button className="ghost" type="button" onClick={() => setForm(initialForm)}>
+                  Clear
+                </button>
+              )}
+            </div>
           </form>
         )}
       </section>
@@ -135,20 +187,40 @@ export default function VendorProducts({ vendorId }) {
           <p className="empty-state">Your catalog is empty. Add a listing above to get started.</p>
         ) : (
           <div className="product-grid">
-            {catalog.map((item) => (
-              <article key={item.id} className="product-card">
-                <div>
-                  <div className="product-name">{item.product_name}</div>
-                  <div className="order-meta">{formatINR(item.price)} per unit</div>
-                </div>
-                <div className="quantity-controls">
-                  <span className="small-note">Stock: {item.stock ?? 0}</span>
-                  <span className={`status-pill${item.available ? " confirmed" : " cancelled"}`}>
-                    {item.available ? "Available" : "Unavailable"}
-                  </span>
-                </div>
-              </article>
-            ))}
+            {catalog.map((item) => {
+              const unit = unitById.get(item.product_id) || "unit";
+              return (
+                <article key={item.id} className="product-card">
+                  <div>
+                    <div className="product-name">{getLocalizedName(item, lang)}</div>
+                    <div className="order-meta">{formatINR(item.price)} per {unit}</div>
+                  </div>
+                  <div className="quantity-controls">
+                    <span className="small-note">Stock: {item.stock ?? 0}</span>
+                    <span className={`status-pill${item.available ? " confirmed" : " cancelled"}`}>
+                      {item.available ? "Available" : "Unavailable"}
+                    </span>
+                  </div>
+                  <div className="button-row">
+                    <button
+                      className="ghost"
+                      type="button"
+                      onClick={() => startEdit(item)}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="ghost"
+                      type="button"
+                      disabled={togglingId === item.id}
+                      onClick={() => toggleAvailability(item)}
+                    >
+                      {item.available ? "Pause" : "Resume"}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

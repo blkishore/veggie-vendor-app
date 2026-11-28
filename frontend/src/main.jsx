@@ -1,31 +1,42 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AuthProvider } from "./context/AuthContext.jsx";
+import { LanguageProvider } from "./context/LanguageContext.jsx";
 import App from "./App.jsx";
 import VendorApp from "./pages/VendorApp.jsx";
-import { Navigate } from "react-router-dom";
 import VendorPage from "./pages/VendorPage.jsx";
 import CustomerApp from "./pages/CustomerApp.jsx";
 import CustomerPage from "./pages/CustomerPage.jsx";
-import ImageGallery from "./components/ImageGallery.jsx";
 import "./index.css";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<App />} />
-        <Route path="/vendor/*" element={<VendorApp />}>
-          <Route index element={<Navigate to="main" replace />} />
-          <Route path="main" element={<VendorPage />} />
-          <Route path="dashboard" element={<VendorPage />} />
-          <Route path="gallery" element={<ImageGallery />} />
-        </Route>
-        <Route path="/customer/*" element={<CustomerApp />}>
-          <Route index element={<Navigate to="main" replace />} />
-          <Route path="main" element={<CustomerPage />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <LanguageProvider>
+      <AuthProvider>
+        <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<App />} />
+          <Route path="/vendor/*" element={<VendorApp />}>
+            <Route index element={<Navigate to="overview" replace />} />
+            <Route path="main" element={<Navigate to="/vendor/overview" replace />} />
+            <Route path="dashboard" element={<Navigate to="/vendor/overview" replace />} />
+            <Route path="overview" element={<VendorPage activeTab="overview" />} />
+            <Route path="orders" element={<VendorPage activeTab="orders" />} />
+            <Route path="products" element={<VendorPage activeTab="products" />} />
+            <Route path="gallery" element={<VendorPage activeTab="gallery" />} />
+            <Route path="settings" element={<VendorPage activeTab="settings" />} />
+            <Route path="*" element={<Navigate to="overview" replace />} />
+          </Route>
+          <Route path="/customer/*" element={<CustomerApp />}>
+            <Route index element={<Navigate to="main" replace />} />
+            <Route path="main" element={<CustomerPage />} />
+            <Route path="*" element={<Navigate to="main" replace />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+      </AuthProvider>
+    </LanguageProvider>
   </React.StrictMode>
 );

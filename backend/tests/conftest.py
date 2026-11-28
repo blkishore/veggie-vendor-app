@@ -1,6 +1,9 @@
 import os
 
-os.environ.setdefault("JWT_SECRET_KEY", "test-secret")
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+os.environ["JWT_SECRET_KEY"] = "test-secret-key-at-least-32-bytes-long"
+os.environ["LANGSMITH_TRACING"] = "false"
+os.environ["LLM_PROVIDER"] = "deterministic"
 
 import pytest
 from datetime import date, timedelta
@@ -11,17 +14,19 @@ from models import db, User, Vendor, Buyer, Product, DailyStock
 
 
 @pytest.fixture
-def app():
+def app(tmp_path):
     flask_app.config.update(
         {
             "TESTING": True,
             "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
-            "JWT_SECRET_KEY": "test-secret",
+            "JWT_SECRET_KEY": "test-secret-key-at-least-32-bytes-long",
+            "UPLOAD_FOLDER": str(tmp_path / "uploads"),
         }
     )
     with flask_app.app_context():
         db.create_all()
         yield flask_app
+        db.session.remove()
         db.drop_all()
 
 

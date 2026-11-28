@@ -1,24 +1,36 @@
+import json
 import os
 import secrets
 from datetime import date, datetime, timedelta, timezone
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
-from flask import Flask, g, jsonify, request
+from flask import Flask, Response, g, jsonify, request, send_from_directory, stream_with_context
 from flask_cors import CORS
 from flasgger import Swagger
 from functools import wraps
+from sqlalchemy.pool import NullPool
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 import jwt
 
 from models import (
     db, User, Vendor, Buyer, Product, DailyStock, DemandRequest,
-    Transaction, Order, OrderItem, VendorProduct,
+    Transaction, Order, OrderItem, VendorProduct, VendorPhoto, KnowledgeChunk,
 )
+from anomaly_detector import backtest_forecaster, detect_vendor_anomalies
 from demand_prediction import build_procurement_list
+from eval_harness import run_evaluation_suite
+from langgraph_agent import resume_copilot, run_copilot
 from product_matcher import ProductMatcher
+from qr_svg import render_qr_svg
+from storage import delete_photo_file, save_photo_bytes
+import mongo_store
+import turso_dbapi
 
 load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"))
 
 app = Flask(__name__)
 allowed_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
@@ -32,11 +44,26 @@ app.config["SWAGGER"] = {
 swagger = Swagger(app)
 
 # Default to SQLite for zero-setup local dev.
-# For MySQL: set DATABASE_URL="mysql+pymysql://user:pass@host/dbname"
-app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
-    "DATABASE_URL", "sqlite:///veggie_app.db"
-)
+# Supports PostgreSQL (postgresql+psycopg2://...) and Turso (libsql://... + TURSO_AUTH_TOKEN).
+_raw_db_url = os.environ.get("DATABASE_URL", "sqlite:///veggie_app.db")
+if turso_dbapi.is_turso_url(_raw_db_url):
+    app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite://"
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+        "module": turso_dbapi,
+        "poolclass": NullPool,
+        "connect_args": {
+            "url": _raw_db_url,
+            "auth_token": os.environ.get("TURSO_AUTH_TOKEN", ""),
+        },
+    }
+else:
+    app.config["SQLALCHEMY_DATABASE_URI"] = _raw_db_url
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["UPLOAD_FOLDER"] = os.environ.get(
+    "UPLOAD_DIR", os.path.join(app.instance_path, "uploads")
+)
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 app.config["JWT_SECRET_KEY"] = os.environ.get("JWT_SECRET_KEY")
 
 if not app.config["JWT_SECRET_KEY"]:
@@ -55,8 +82,14 @@ db.init_app(app)
 
 
 def seed_demo_data():
-    """Populate the local SQLite DB with a ready-to-use demo catalog if empty."""
+    """Populate the DB with a ready-to-use demo catalog if empty, and sync profiles to MongoDB."""
     if Product.query.first() is not None:
+        if mongo_store.is_enabled():
+            mongo_store.sync_from_sql_records(
+                User.query.all(),
+                Vendor.query.all(),
+                Buyer.query.all(),
+            )
         return
 
     demo_products = [
@@ -75,6 +108,7 @@ def seed_demo_data():
         location_lat=13.0827,
         location_lng=80.2707,
         cart_qr_code="CART-MURUGAN-01",
+        upi_id="murugan@upi",
     )
     db.session.add(vendor)
     db.session.flush()
@@ -121,7 +155,77 @@ def seed_demo_data():
         for name, name_ta, name_hi, unit, common_spellings in demo_products
     ]
     db.session.add_all(products)
+    db.session.flush()
+
+    demo_prices = [32.0, 38.0, 28.0, 15.0, 40.0, 45.0]
+    for product, price in zip(products, demo_prices):
+        db.session.add(
+            VendorProduct(
+                vendor_id=vendor.id,
+                product_id=product.id,
+                price=price,
+                available=True,
+                stock=25.0,
+            )
+        )
     db.session.commit()
+    if mongo_store.is_enabled():
+        mongo_store.sync_from_sql_records(
+            User.query.all(),
+            Vendor.query.all(),
+            Buyer.query.all(),
+        )
+
+
+def _sync_sql_user_mirror(user_doc: dict, profile_doc: dict | None = None) -> User:
+    """Ensure a lightweight SQL mirror row exists in Turso/SQLite for foreign keys."""
+    uid = int(user_doc["id"])
+    user = db.session.get(User, uid)
+    if user is None:
+        user = User(
+            id=uid,
+            name=user_doc["name"],
+            phone=user_doc["phone"],
+            password_hash=user_doc["password_hash"],
+            role=user_doc["role"],
+        )
+        db.session.add(user)
+    else:
+        user.name = user_doc["name"]
+        user.phone = user_doc["phone"]
+        user.password_hash = user_doc["password_hash"]
+        user.role = user_doc["role"]
+
+    if profile_doc is not None:
+        pid = int(profile_doc["id"])
+        if user_doc["role"] == "vendor":
+            vendor = db.session.get(Vendor, pid)
+            if vendor is None:
+                vendor = Vendor(id=pid, user_id=uid, name=profile_doc["name"], phone=profile_doc["phone"])
+                db.session.add(vendor)
+            vendor.user_id = uid
+            vendor.name = profile_doc["name"]
+            vendor.phone = profile_doc["phone"]
+            vendor.location_lat = profile_doc.get("location_lat")
+            vendor.location_lng = profile_doc.get("location_lng")
+            vendor.cart_qr_code = profile_doc.get("cart_qr_code")
+            vendor.available = bool(profile_doc.get("available", True))
+            vendor.is_mobile = bool(profile_doc.get("is_mobile", False))
+            vendor.opening_hours = profile_doc.get("opening_hours", "09:00-21:00")
+            vendor.category = profile_doc.get("category", "vegetable")
+            vendor.upi_id = profile_doc.get("upi_id")
+        else:
+            buyer = db.session.get(Buyer, pid)
+            if buyer is None:
+                buyer = Buyer(id=pid, user_id=uid, name=profile_doc["name"], phone=profile_doc["phone"])
+                db.session.add(buyer)
+            buyer.user_id = uid
+            buyer.name = profile_doc["name"]
+            buyer.phone = profile_doc["phone"]
+            buyer.preferred_vendor_id = profile_doc.get("preferred_vendor_id")
+
+    db.session.commit()
+    return user
 
 
 # Do not auto-create or seed the database at import time.
@@ -158,6 +262,14 @@ def parse_date(value: str | None) -> date:
         raise ValueError("date must be in YYYY-MM-DD format") from exc
 
 
+def vendor_local_date(vendor: Vendor | None) -> date:
+    tz_name = getattr(vendor, "timezone", None) or "Asia/Kolkata"
+    try:
+        return datetime.now(ZoneInfo(tz_name)).date()
+    except ZoneInfoNotFoundError:
+        return date.today()
+
+
 def parse_non_negative_number(value, field_name: str):
     try:
         number = float(value)
@@ -176,6 +288,56 @@ def parse_positive_number(value, field_name: str):
     if number <= 0:
         raise ValueError(f"{field_name} must be greater than zero")
     return number
+
+
+def parse_int(value, field_name: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be an integer")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field_name} must be an integer")
+
+
+def validate_opening_hours(value: str) -> str:
+    if not isinstance(value, str) or "-" not in value:
+        raise ValueError("opening_hours must be in HH:MM-HH:MM format")
+    start_s, end_s = [part.strip() for part in value.split("-", 1)]
+    for part in (start_s, end_s):
+        pieces = part.split(":")
+        if len(pieces) != 2:
+            raise ValueError("opening_hours must be in HH:MM-HH:MM format")
+        try:
+            hour, minute = int(pieces[0]), int(pieces[1])
+        except ValueError as exc:
+            raise ValueError("opening_hours must be in HH:MM-HH:MM format") from exc
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError("opening_hours must contain valid 24-hour times")
+    return f"{start_s}-{end_s}"
+
+
+def paginate_query(query):
+    """Return all items as a list unless ?page= is explicitly passed."""
+    page_raw = request.args.get("page")
+    if page_raw is None:
+        return [item.to_dict() for item in query.all()], None
+    try:
+        page = parse_int(page_raw, "page")
+        per_page = parse_int(request.args.get("per_page", 20), "per_page")
+    except ValueError as exc:
+        return None, (jsonify({"error": str(exc)}), 400)
+    if page < 1 or per_page < 1 or per_page > 100:
+        return None, (jsonify({"error": "page must be >= 1 and per_page between 1 and 100"}), 400)
+    total = query.count()
+    items = query.offset((page - 1) * per_page).limit(per_page).all()
+    pages = max((total + per_page - 1) // per_page, 1)
+    return {
+        "items": [item.to_dict() for item in items],
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "pages": pages,
+    }, None
 
 
 def get_bearer_token() -> str | None:
@@ -203,9 +365,25 @@ def require_auth(func):
         if not payload or "sub" not in payload:
             return jsonify({"error": "invalid_token"}), 401
 
-        user = db.session.get(User, payload["sub"])
-        if not user:
-            return jsonify({"error": "user_not_found"}), 401
+        try:
+            user_id = int(payload["sub"])
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid_token"}), 401
+
+        if mongo_store.is_enabled():
+            user_doc = mongo_store.get_user_by_id(user_id)
+            if not user_doc:
+                return jsonify({"error": "user_not_found"}), 401
+            profile_doc = (
+                mongo_store.get_vendor_by_user_id(user_id)
+                if user_doc["role"] == "vendor"
+                else mongo_store.get_buyer_by_user_id(user_id)
+            )
+            user = _sync_sql_user_mirror(user_doc, profile_doc)
+        else:
+            user = db.session.get(User, user_id)
+            if not user:
+                return jsonify({"error": "user_not_found"}), 401
 
         g.current_user = user
         return func(*args, **kwargs)
@@ -230,7 +408,7 @@ def require_role(role):
 
 def make_token(user: User) -> str:
     payload = {
-        "sub": user.id,
+        "sub": str(user.id),
         "role": user.role,
         "exp": datetime.now(timezone.utc) + timedelta(hours=24),
     }
@@ -239,6 +417,16 @@ def make_token(user: User) -> str:
 
 @app.post("/api/auth/register")
 def register_user():
+    """Register a new vendor or customer account.
+    ---
+    tags:
+      - Auth
+    responses:
+      201:
+        description: Account created with JWT token
+      400:
+        description: Validation error
+    """
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
@@ -247,28 +435,90 @@ def register_user():
     if not all(field in data for field in required):
         return jsonify({"error": "name, phone, password and role are required"}), 400
 
-    if data["role"] not in {"vendor", "customer"}:
+    name = str(data.get("name") or "").strip()
+    phone = str(data.get("phone") or "").strip()
+    password = str(data.get("password") or "")
+    role = data.get("role")
+    if not name or not phone or not password:
+        return jsonify({"error": "name, phone, password and role are required"}), 400
+
+    if role not in {"vendor", "customer"}:
         return jsonify({"error": "role must be vendor or customer"}), 400
 
-    if User.query.filter_by(phone=data["phone"]).first():
+    if mongo_store.is_enabled():
+        if mongo_store.get_user_by_phone(phone):
+            return jsonify({"error": "phone already registered"}), 400
+    elif User.query.filter_by(phone=phone).first():
         return jsonify({"error": "phone already registered"}), 400
 
-    password_hash = generate_password_hash(data["password"])
+    preferred_vendor_id = data.get("preferred_vendor_id")
+    if preferred_vendor_id is not None and preferred_vendor_id != "":
+        try:
+            preferred_vendor_id = parse_int(preferred_vendor_id, "preferred_vendor_id")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        vendor_exists = (
+            mongo_store.get_vendor(preferred_vendor_id)
+            if mongo_store.is_enabled()
+            else db.session.get(Vendor, preferred_vendor_id)
+        )
+        if not vendor_exists:
+            return jsonify({"error": "vendor_not_found"}), 400
+    else:
+        preferred_vendor_id = None
+
+    password_hash = generate_password_hash(password)
     # Support separate owner/store names: owner_name used for User.name,
-    # store_name used for Vendor.name when role==vendor. Fall back to data['name'].
-    owner_name = data.get("owner_name", data.get("name"))
-    store_name = data.get("store_name", data.get("name"))
-    user = User(name=owner_name, phone=data["phone"],
-                password_hash=password_hash, role=data["role"])
+    # store_name used for Vendor.name when role==vendor. Fall back to name.
+    owner_name = str(data.get("owner_name") or name).strip() or name
+    store_name = str(data.get("store_name") or name).strip() or name
+
+    if mongo_store.is_enabled():
+        try:
+            user_doc, profile_doc = mongo_store.create_user_and_profile(
+                owner_name=owner_name,
+                store_name=store_name,
+                phone=phone,
+                password_hash=password_hash,
+                role=role,
+                preferred_vendor_id=preferred_vendor_id,
+                location_lat=data.get("location_lat"),
+                location_lng=data.get("location_lng"),
+                cart_qr_code=data.get("cart_qr_code"),
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        try:
+            user = _sync_sql_user_mirror(user_doc, profile_doc)
+        except Exception:
+            db.session.rollback()
+            mongo_store.delete_user_and_profile(user_doc["id"], role)
+            raise
+
+        token = make_token(user)
+        profile_out = (
+            mongo_store.vendor_doc_to_dict(profile_doc)
+            if role == "vendor"
+            else mongo_store.buyer_doc_to_dict(profile_doc)
+        )
+        return jsonify({
+            "token": token,
+            "user": mongo_store.user_doc_to_dict(user_doc),
+            "profile": profile_out,
+        }), 201
+
+    user = User(name=owner_name, phone=phone,
+                password_hash=password_hash, role=role)
     db.session.add(user)
     db.session.flush()
 
     profile = None
-    if data["role"] == "vendor":
+    if role == "vendor":
         profile = Vendor(
             user_id=user.id,
             name=store_name,
-            phone=data["phone"],
+            phone=phone,
             location_lat=data.get("location_lat"),
             location_lng=data.get("location_lng"),
             cart_qr_code=data.get("cart_qr_code"),
@@ -277,9 +527,9 @@ def register_user():
     else:
         profile = Buyer(
             user_id=user.id,
-            name=data.get("name"),
-            phone=data["phone"],
-            preferred_vendor_id=data.get("preferred_vendor_id"),
+            name=name,
+            phone=phone,
+            preferred_vendor_id=preferred_vendor_id,
         )
         db.session.add(profile)
 
@@ -291,14 +541,48 @@ def register_user():
 
 @app.post("/api/auth/login")
 def login_user():
+    """Sign in with phone and password.
+    ---
+    tags:
+      - Auth
+    responses:
+      200:
+        description: Authenticated user with JWT token
+      401:
+        description: Invalid credentials
+    """
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
 
-    phone = data.get("phone")
+    phone = str(data.get("phone") or "").strip()
     password = data.get("password")
     if not phone or not password:
         return jsonify({"error": "phone and password are required"}), 400
+
+    if mongo_store.is_enabled():
+        user_doc = mongo_store.get_user_by_phone(phone)
+        if not user_doc or not check_password_hash(user_doc["password_hash"], password):
+            return jsonify({"error": "invalid_credentials"}), 401
+        profile_doc = (
+            mongo_store.get_vendor_by_user_id(user_doc["id"])
+            if user_doc["role"] == "vendor"
+            else mongo_store.get_buyer_by_user_id(user_doc["id"])
+        )
+        user = _sync_sql_user_mirror(user_doc, profile_doc)
+        token = make_token(user)
+        profile_out = None
+        if profile_doc:
+            profile_out = (
+                mongo_store.vendor_doc_to_dict(profile_doc)
+                if user_doc["role"] == "vendor"
+                else mongo_store.buyer_doc_to_dict(profile_doc)
+            )
+        return jsonify({
+            "token": token,
+            "user": mongo_store.user_doc_to_dict(user_doc),
+            "profile": profile_out,
+        })
 
     user = User.query.filter_by(phone=phone).first()
     if not user or not check_password_hash(user.password_hash, password):
@@ -371,34 +655,161 @@ def get_vendor(vendor_id):
       404:
         description: Vendor not found
     """
-    vendor = Vendor.query.get_or_404(vendor_id)
+    if mongo_store.is_enabled():
+        v_doc = mongo_store.get_vendor(vendor_id)
+        if v_doc is None:
+            return jsonify({"error": "vendor_not_found"}), 404
+        return jsonify(mongo_store.vendor_doc_to_dict(v_doc))
+    vendor = db.session.get(Vendor, vendor_id)
+    if vendor is None:
+        return jsonify({"error": "vendor_not_found"}), 404
+    return jsonify(vendor.to_dict())
+
+
+@app.patch("/api/vendors/<int:vendor_id>")
+@require_auth
+@require_role("vendor")
+def update_vendor(vendor_id):
+    """Update a vendor's store settings and availability.
+    ---
+    tags:
+      - Vendors
+    parameters:
+      - name: vendor_id
+        in: path
+        type: integer
+        required: true
+    responses:
+      200:
+        description: Updated vendor profile
+      403:
+        description: Forbidden
+      404:
+        description: Vendor not found
+    """
+    vendor = db.session.get(Vendor, vendor_id)
+    if vendor is None:
+        return jsonify({"error": "vendor_not_found"}), 404
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+
+    if "name" in data:
+        name = str(data.get("name") or "").strip()
+        if not name:
+            return jsonify({"error": "name cannot be empty"}), 400
+        vendor.name = name
+    if "available" in data:
+        vendor.available = bool(data["available"])
+    if "is_mobile" in data:
+        vendor.is_mobile = bool(data["is_mobile"])
+    if "opening_hours" in data:
+        try:
+            vendor.opening_hours = validate_opening_hours(data["opening_hours"])
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    if "category" in data:
+        category = str(data.get("category") or "").strip()
+        if not category:
+            return jsonify({"error": "category cannot be empty"}), 400
+        vendor.category = category[:40]
+    if "upi_id" in data:
+        upi_id = str(data.get("upi_id") or "").strip()
+        if upi_id and "@" not in upi_id:
+            return jsonify({"error": "upi_id must be a valid UPI ID like name@bank"}), 400
+        vendor.upi_id = upi_id or None
+    if "location_lat" in data and data["location_lat"] is not None:
+        try:
+            lat = float(data["location_lat"])
+        except (TypeError, ValueError):
+            return jsonify({"error": "location_lat must be a number"}), 400
+        if not (-90 <= lat <= 90):
+            return jsonify({"error": "location_lat must be between -90 and 90"}), 400
+        vendor.location_lat = lat
+    if "location_lng" in data and data["location_lng"] is not None:
+        try:
+            lng = float(data["location_lng"])
+        except (TypeError, ValueError):
+            return jsonify({"error": "location_lng must be a number"}), 400
+        if not (-180 <= lng <= 180):
+            return jsonify({"error": "location_lng must be between -180 and 180"}), 400
+        vendor.location_lng = lng
+
+    db.session.commit()
+    if mongo_store.is_enabled():
+        mongo_updates = {
+            "name": vendor.name,
+            "available": bool(vendor.available),
+            "is_mobile": bool(vendor.is_mobile),
+            "opening_hours": vendor.opening_hours,
+            "category": vendor.category,
+            "upi_id": vendor.upi_id,
+            "location_lat": vendor.location_lat,
+            "location_lng": vendor.location_lng,
+        }
+        updated_doc = mongo_store.update_vendor(vendor_id, mongo_updates)
+        if updated_doc is not None:
+            return jsonify(mongo_store.vendor_doc_to_dict(updated_doc))
     return jsonify(vendor.to_dict())
 
 
 @app.get("/api/vendors")
 def list_vendors():
-    """List all vendors."""
-    vendors = Vendor.query.all()
+    """List all vendors.
+    ---
+    tags:
+      - Vendors
+    responses:
+      200:
+        description: List of vendors
+    """
+    if mongo_store.is_enabled():
+        vendor_dicts = [mongo_store.vendor_doc_to_dict(v) for v in mongo_store.list_vendors()]
+    else:
+        vendor_dicts = [v.to_dict() for v in Vendor.query.all()]
     return jsonify([
         {
-            "id": vendor.id,
-            "name": vendor.name,
-            "location_lat": vendor.location_lat,
-            "location_lng": vendor.location_lng,
-            "opening_hours": vendor.opening_hours,
-            "rating": vendor.rating,
-            "available": bool(vendor.available),
-            "is_mobile": bool(vendor.is_mobile),
+            "id": v["id"],
+            "name": v["name"],
+            "location_lat": v["location_lat"],
+            "location_lng": v["location_lng"],
+            "opening_hours": v["opening_hours"],
+            "rating": v["rating"],
+            "available": bool(v["available"]),
+            "is_mobile": bool(v["is_mobile"]),
+            "upi_id": v["upi_id"],
         }
-        for vendor in vendors
+        for v in vendor_dicts
     ])
 
 
 @app.get("/api/vendors/nearby")
 def nearby_vendors():
     """Find vendors near a latitude/longitude.
-
-    Query params: lat, lng, radius_km (default 5)
+    ---
+    tags:
+      - Vendors
+    parameters:
+      - name: lat
+        in: query
+        type: number
+        required: true
+      - name: lng
+        in: query
+        type: number
+        required: true
+      - name: radius_km
+        in: query
+        type: number
+        required: false
+    responses:
+      200:
+        description: Nearby vendors sorted by distance
+      400:
+        description: Missing or invalid coordinates
     """
     try:
         lat = float(request.args.get("lat", ""))
@@ -406,7 +817,10 @@ def nearby_vendors():
     except (ValueError, TypeError):
         return jsonify({"error": "lat and lng query parameters are required (numbers)"}), 400
 
-    radius_km = float(request.args.get("radius_km", 5))
+    try:
+        radius_km = parse_positive_number(request.args.get("radius_km", 5), "radius_km")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     # Haversine formula in Python; small dataset so pull into memory
     from math import radians, sin, cos, asin, sqrt
@@ -421,19 +835,25 @@ def nearby_vendors():
         return 6371 * c
 
     vendors = []
-    for v in Vendor.query.filter(Vendor.location_lat.isnot(None), Vendor.location_lng.isnot(None)).all():
-        dist = haversine_km(lat, lng, v.location_lat, v.location_lng)
+    source_vendors = (
+        [mongo_store.vendor_doc_to_dict(v) for v in mongo_store.list_vendors()
+         if v.get("location_lat") is not None and v.get("location_lng") is not None]
+        if mongo_store.is_enabled()
+        else [v.to_dict() for v in Vendor.query.filter(Vendor.location_lat.isnot(None), Vendor.location_lng.isnot(None)).all()]
+    )
+    for d in source_vendors:
+        dist = haversine_km(lat, lng, d["location_lat"], d["location_lng"])
         if dist <= radius_km:
-            d = v.to_dict()
             d["distance_km"] = round(dist, 3)
             # compute open_now from opening_hours simple string
             try:
-                if v.opening_hours and '-' in v.opening_hours:
-                    start_s, end_s = v.opening_hours.split('-', 1)
+                opening_hours = d.get("opening_hours") or ""
+                if opening_hours and '-' in opening_hours:
+                    start_s, end_s = opening_hours.split('-', 1)
                 else:
                     start_s, end_s = "09:00", "21:00"
                 try:
-                    local_zone = ZoneInfo(getattr(v, "timezone", None) or "Asia/Kolkata")
+                    local_zone = ZoneInfo(d.get("timezone") or "Asia/Kolkata")
                 except ZoneInfoNotFoundError:
                     local_zone = ZoneInfo("Asia/Kolkata")
                 now_t = datetime.now(local_zone).time().replace(tzinfo=None)
@@ -445,7 +865,7 @@ def nearby_vendors():
                 open_now = parse_hm(start_s) <= now_t <= parse_hm(end_s)
             except Exception:
                 open_now = True
-            d["open_now"] = open_now and bool(v.available)
+            d["open_now"] = open_now and bool(d.get("available"))
             vendors.append(d)
 
     # sort by distance
@@ -458,6 +878,8 @@ def nearby_vendors():
 @require_role("vendor")
 def list_buyers():
     """List all buyers."""
+    if mongo_store.is_enabled():
+        return jsonify([mongo_store.buyer_doc_to_dict(b) for b in mongo_store.list_buyers()])
     buyers = Buyer.query.all()
     return jsonify([buyer.to_dict() for buyer in buyers])
 
@@ -505,11 +927,13 @@ def add_stock_entry():
 
     try:
         stock_date = parse_date(data.get("stock_date"))
+        vendor_id = parse_int(data["vendor_id"], "vendor_id")
+        product_id = parse_int(data["product_id"], "product_id")
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != int(data["vendor_id"]):
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
         return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
-    if not db.session.get(Product, data["product_id"]):
+    if not db.session.get(Product, product_id):
         return jsonify({"error": "product_not_found", "message": "Product does not exist"}), 400
 
     numeric_fields = ("purchased_qty", "unit_cost", "sold_qty", "unit_price")
@@ -521,14 +945,14 @@ def add_stock_entry():
         return jsonify({"error": str(exc)}), 400
 
     entry = DailyStock.query.filter_by(
-        vendor_id=data["vendor_id"],
-        product_id=data["product_id"],
+        vendor_id=vendor_id,
+        product_id=product_id,
         stock_date=stock_date,
     ).first()
     if not entry:
         entry = DailyStock(
-            vendor_id=data["vendor_id"],
-            product_id=data["product_id"],
+            vendor_id=vendor_id,
+            product_id=product_id,
             stock_date=stock_date,
         )
         db.session.add(entry)
@@ -544,6 +968,77 @@ def add_stock_entry():
 
     db.session.commit()
     return jsonify(entry.to_dict()), 201
+
+
+@app.get("/api/vendors/<int:vendor_id>/qr.svg")
+def get_vendor_qr_svg(vendor_id):
+    """Return a scannable SVG QR code linking directly to this vendor's customer storefront."""
+    vendor = db.session.get(Vendor, vendor_id)
+    if vendor is None:
+        return jsonify({"error": "vendor_not_found"}), 404
+    base_url = (request.args.get("base_url") or request.host_url).rstrip("/")
+    target_url = f"{base_url}/customer/main?vendor={vendor_id}"
+    try:
+        svg = render_qr_svg(target_url)
+    except ValueError:
+        svg = render_qr_svg(f"/customer/main?vendor={vendor_id}")
+    return Response(svg, mimetype="image/svg+xml")
+
+
+@app.post("/api/vendors/<int:vendor_id>/stock/copy-previous")
+@require_auth
+@require_role("vendor")
+def copy_previous_stock(vendor_id):
+    """Copy the most recent previous day's products and prices into target_date (default today)."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    try:
+        target_date = parse_date(data.get("target_date")) if data.get("target_date") else vendor_local_date(g.current_user.vendor_profile)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    latest_prev = (
+        DailyStock.query.filter(
+            DailyStock.vendor_id == vendor_id,
+            DailyStock.stock_date < target_date,
+        )
+        .order_by(DailyStock.stock_date.desc())
+        .first()
+    )
+    if not latest_prev:
+        return jsonify({"copied": 0, "source_date": None, "target_date": target_date.isoformat(), "items": []})
+
+    source_date = latest_prev.stock_date
+    prev_entries = DailyStock.query.filter_by(vendor_id=vendor_id, stock_date=source_date).all()
+    existing_product_ids = {
+        row.product_id
+        for row in DailyStock.query.filter_by(vendor_id=vendor_id, stock_date=target_date).all()
+    }
+    created = []
+    for prev in prev_entries:
+        if prev.product_id in existing_product_ids:
+            continue
+        entry = DailyStock(
+            vendor_id=vendor_id,
+            product_id=prev.product_id,
+            stock_date=target_date,
+            purchased_qty=prev.purchased_qty,
+            unit_cost=prev.unit_cost,
+            sold_qty=0,
+            unit_price=prev.unit_price,
+        )
+        db.session.add(entry)
+        created.append(entry)
+    db.session.commit()
+    return jsonify({
+        "copied": len(created),
+        "source_date": source_date.isoformat(),
+        "target_date": target_date.isoformat(),
+        "items": [e.to_dict() for e in created],
+    }), 201
 
 
 @app.get("/api/vendors/<int:vendor_id>/stock")
@@ -665,19 +1160,21 @@ def submit_demand_request():
     if g.current_user.buyer_profile is None:
         return jsonify({"error": "forbidden", "message": "customer profile required"}), 403
     try:
+        vendor_id = parse_int(data["vendor_id"], "vendor_id")
+        product_id = parse_int(data["product_id"], "product_id")
         quantity = parse_positive_number(data["quantity"], "quantity")
         requested_for_date = parse_date(data["requested_for_date"])
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    if not db.session.get(Vendor, data["vendor_id"]):
+    if not db.session.get(Vendor, vendor_id):
         return jsonify({"error": "vendor_not_found"}), 400
-    if not db.session.get(Product, data["product_id"]):
+    if not db.session.get(Product, product_id):
         return jsonify({"error": "product_not_found"}), 400
 
     req_entry = DemandRequest(
         buyer_id=g.current_user.buyer_profile.id,
-        vendor_id=data["vendor_id"],
-        product_id=data["product_id"],
+        vendor_id=vendor_id,
+        product_id=product_id,
         quantity=quantity,
         requested_for_date=requested_for_date,
         status="pending",
@@ -685,6 +1182,21 @@ def submit_demand_request():
     db.session.add(req_entry)
     db.session.commit()
     return jsonify(req_entry.to_dict()), 201
+
+
+@app.get("/api/demand")
+@require_auth
+@require_role("customer")
+def list_my_demand_requests():
+    """List the signed-in customer's submitted demand requests."""
+    if g.current_user.buyer_profile is None:
+        return jsonify({"error": "forbidden", "message": "customer profile required"}), 403
+    requests_ = (
+        DemandRequest.query.filter_by(buyer_id=g.current_user.buyer_profile.id)
+        .order_by(DemandRequest.requested_for_date.desc(), DemandRequest.id.desc())
+        .all()
+    )
+    return jsonify([r.to_dict() for r in requests_])
 
 
 @app.get("/api/vendors/<int:vendor_id>/demand")
@@ -711,9 +1223,12 @@ def get_vendor_demand(vendor_id):
       200:
         description: List of buyer demand requests
     """
-    target_date = parse_date(request.args.get("date"))
     if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
         return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    try:
+        target_date = parse_date(request.args.get("date"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     requests_ = DemandRequest.query.filter_by(
         vendor_id=vendor_id, requested_for_date=target_date
@@ -726,28 +1241,63 @@ def get_vendor_demand(vendor_id):
 
 @app.get("/api/vendors/<int:vendor_id>/catalog")
 def get_vendor_catalog(vendor_id):
-    vendor = Vendor.query.get_or_404(vendor_id)
-    # list vendor products
-    try:
-        from models import VendorProduct
-        items = VendorProduct.query.filter_by(vendor_id=vendor_id).all()
-        return jsonify([i.to_dict() for i in items])
-    except Exception:
-        return jsonify({"error": "vendor catalog not available"}), 500
+    """List a vendor's product catalog entries.
+    ---
+    tags:
+      - Catalog
+    parameters:
+      - name: vendor_id
+        in: path
+        type: integer
+        required: true
+    responses:
+      200:
+        description: Vendor catalog items
+      404:
+        description: Vendor not found
+    """
+    vendor = db.session.get(Vendor, vendor_id)
+    if vendor is None:
+        return jsonify({"error": "vendor_not_found"}), 404
+    items = VendorProduct.query.filter_by(vendor_id=vendor_id).all()
+    return jsonify([i.to_dict() for i in items])
 
 
 @app.post("/api/vendors/<int:vendor_id>/catalog")
 @require_auth
 @require_role("vendor")
 def upsert_vendor_product(vendor_id):
+    """Create or update a vendor's product listing.
+    ---
+    tags:
+      - Catalog
+    responses:
+      201:
+        description: Saved vendor product listing
+      400:
+        description: Validation error
+    """
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
     if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
         return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
-    product_id = data.get("product_id")
-    price = data.get("price")
-    if not product_id or price is None:
+    if "product_id" not in data or data.get("price") is None:
         return jsonify({"error": "product_id and price are required"}), 400
-    from models import VendorProduct
+    try:
+        product_id = parse_int(data["product_id"], "product_id")
+        price = parse_non_negative_number(data["price"], "price")
+        stock = (
+            parse_non_negative_number(data["stock"], "stock")
+            if "stock" in data and data["stock"] is not None and data["stock"] != ""
+            else None
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    if not db.session.get(Product, product_id):
+        return jsonify({"error": "product_not_found", "message": "Product does not exist"}), 400
+
     vp = VendorProduct.query.filter_by(
         vendor_id=vendor_id, product_id=product_id).first()
     if not vp:
@@ -758,8 +1308,8 @@ def upsert_vendor_product(vendor_id):
         vp.price = price
     if "available" in data:
         vp.available = bool(data.get("available"))
-    if "stock" in data:
-        vp.stock = data.get("stock")
+    if stock is not None:
+        vp.stock = stock
     db.session.commit()
     return jsonify(vp.to_dict()), 201
 
@@ -772,13 +1322,25 @@ def upsert_vendor_product(vendor_id):
 @require_role("customer")
 def create_order():
     """Create a customer order for a vendor.
-    body: { buyer_id, vendor_id, mode: pickup|delivery, items: [{product_id, quantity}] }
+    ---
+    tags:
+      - Orders
+    responses:
+      201:
+        description: Order created
+      400:
+        description: Validation or stock error
     """
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
     required = ["vendor_id", "items"]
     if not all(k in data for k in required):
         return jsonify({"error": f"required fields: {required}"}), 400
-    vendor_id = data["vendor_id"]
+    try:
+        vendor_id = parse_int(data["vendor_id"], "vendor_id")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     if g.current_user.buyer_profile is None:
         return jsonify({"error": "forbidden", "message": "customer profile required"}), 403
     buyer_id = g.current_user.buyer_profile.id
@@ -791,24 +1353,36 @@ def create_order():
     if not isinstance(items, list) or len(items) == 0:
         return jsonify({"error": "items must be a non-empty list"}), 400
 
-    from models import VendorProduct, Order, OrderItem
-
     total = 0.0
     order_items = []
+    stock_updates = []
     for it in items:
-        pid = it.get("product_id")
+        if not isinstance(it, dict):
+            return jsonify({"error": "each item must be an object"}), 400
         try:
+            pid = parse_int(it.get("product_id"), "product_id")
             qty = parse_positive_number(it.get("quantity"), "quantity")
-        except (AttributeError, ValueError) as exc:
+        except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         vp = VendorProduct.query.filter_by(
             vendor_id=vendor_id, product_id=pid).first()
         if not vp or not vp.available:
             return jsonify({"error": "product_unavailable", "product_id": pid}), 400
+        if vp.stock is not None and vp.stock > 0:
+            if qty > vp.stock:
+                return jsonify({
+                    "error": "insufficient_stock",
+                    "product_id": pid,
+                    "available_stock": vp.stock,
+                }), 400
+            stock_updates.append((vp, qty))
         unit_price = float(vp.price)
         total += unit_price * qty
         order_items.append(
             {"product_id": pid, "quantity": qty, "unit_price": unit_price})
+
+    for vp, qty in stock_updates:
+        vp.stock = round(vp.stock - qty, 2)
 
     order = Order(vendor_id=vendor_id, buyer_id=buyer_id,
                   total_amount=round(total, 2), mode=mode, status="pending")
@@ -824,22 +1398,59 @@ def create_order():
     return jsonify(order.to_dict()), 201
 
 
+@app.get("/api/orders")
+@require_auth
+def list_my_orders():
+    """List orders for the signed-in user (customer's own orders or vendor's orders)."""
+    user = g.current_user
+    if user.role == "customer":
+        if user.buyer_profile is None:
+            return jsonify({"error": "forbidden", "message": "customer profile required"}), 403
+        orders = (
+            Order.query.filter_by(buyer_id=user.buyer_profile.id)
+            .order_by(Order.created_at.desc())
+            .all()
+        )
+        return jsonify([o.to_dict() for o in orders])
+    if user.role == "vendor" and user.vendor_profile is not None:
+        orders = (
+            Order.query.filter_by(vendor_id=user.vendor_profile.id)
+            .order_by(Order.created_at.desc())
+            .all()
+        )
+        return jsonify([o.to_dict() for o in orders])
+    return jsonify({"error": "forbidden"}), 403
+
+
 @app.get("/api/vendors/<int:vendor_id>/orders")
 @require_auth
 @require_role("vendor")
 def list_vendor_orders(vendor_id):
+    """List orders placed with a vendor (supports optional ?page=&per_page=).
+    ---
+    tags:
+      - Orders
+    """
     if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
         return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
-    from models import Order
-    orders = Order.query.filter_by(vendor_id=vendor_id).order_by(
-        Order.created_at.desc()).all()
-    return jsonify([o.to_dict() for o in orders])
+    query = Order.query.filter_by(vendor_id=vendor_id).order_by(Order.created_at.desc())
+    result, err = paginate_query(query)
+    if err:
+        return err
+    return jsonify(result)
 
 
 @app.patch("/api/orders/<int:order_id>/status")
 @require_auth
 def update_order_status(order_id):
+    """Update an order's status (vendor transitions or customer cancel).
+    ---
+    tags:
+      - Orders
+    """
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
     new_status = data.get("status")
     if not new_status:
         return jsonify({"error": "status is required"}), 400
@@ -849,7 +1460,6 @@ def update_order_status(order_id):
     order = db.session.get(Order, order_id)
     if order is None:
         return jsonify({"error": "order_not_found"}), 404
-    # allow vendor to accept/fulfill, or buyer to cancel
     user = g.current_user if hasattr(g, "current_user") else None
     if user and user.role == "vendor":
         if user.vendor_profile is None or user.vendor_profile.id != order.vendor_id:
@@ -862,17 +1472,50 @@ def update_order_status(order_id):
             return jsonify({"error": "invalid_transition"}), 400
         if order.status == "fulfilled":
             return jsonify({"error": "invalid_transition"}), 400
+        was_fulfilled = order.status == "fulfilled"
         order.status = new_status
+        if new_status == "fulfilled" and not was_fulfilled:
+            vendor = db.session.get(Vendor, order.vendor_id)
+            sync_date = vendor_local_date(vendor)
+            for item in order.items:
+                entry = DailyStock.query.filter_by(
+                    vendor_id=order.vendor_id,
+                    product_id=item.product_id,
+                    stock_date=sync_date,
+                ).first()
+                if not entry:
+                    entry = DailyStock(
+                        vendor_id=order.vendor_id,
+                        product_id=item.product_id,
+                        stock_date=sync_date,
+                        purchased_qty=0,
+                        unit_cost=0,
+                        sold_qty=0,
+                        unit_price=item.unit_price,
+                    )
+                    db.session.add(entry)
+                entry.sold_qty = round(float(entry.sold_qty or 0) + float(item.quantity), 2)
+                if not entry.unit_price:
+                    entry.unit_price = item.unit_price
+            payment_mode = data.get("payment_mode")
+            if payment_mode in {"upi", "cash"} and order.total_amount > 0:
+                db.session.add(
+                    Transaction(
+                        vendor_id=order.vendor_id,
+                        buyer_id=order.buyer_id,
+                        amount=order.total_amount,
+                        mode=payment_mode,
+                    )
+                )
     elif user and user.role == "customer":
-        # buyers can cancel their own orders
         if order.buyer_id is None:
             return jsonify({"error": "buyer_not_set"}), 403
         buyer = order.buyer
-        # buyer is a Buyer model, map to user via buyer.user_id
-        if buyer and buyer.user_id == user.id and new_status == "cancelled":
-            order.status = "cancelled"
-        else:
+        if not buyer or buyer.user_id != user.id or new_status != "cancelled":
             return jsonify({"error": "forbidden"}), 403
+        if order.status in {"fulfilled", "cancelled"}:
+            return jsonify({"error": "invalid_transition"}), 400
+        order.status = "cancelled"
     else:
         return jsonify({"error": "authorization_required"}), 401
 
@@ -904,9 +1547,12 @@ def get_procurement_list(vendor_id):
       200:
         description: Consolidated procurement list
     """
-    target_date = parse_date(request.args.get("date"))
     if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
         return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    try:
+        target_date = parse_date(request.args.get("date"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     procurement_list = build_procurement_list(vendor_id, target_date)
     return jsonify(
@@ -945,7 +1591,9 @@ def confirm_demand_request(request_id):
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
 
-    req_entry = DemandRequest.query.get_or_404(request_id)
+    req_entry = db.session.get(DemandRequest, request_id)
+    if req_entry is None:
+        return jsonify({"error": "demand_request_not_found"}), 404
     if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != req_entry.vendor_id:
         return jsonify({"error": "forbidden", "message": "vendor access only for your own orders"}), 403
 
@@ -957,6 +1605,20 @@ def confirm_demand_request(request_id):
 
 
 # ---------- Transactions ----------
+
+@app.get("/api/vendors/<int:vendor_id>/transactions")
+@require_auth
+@require_role("vendor")
+def list_vendor_transactions(vendor_id):
+    """List recorded payment transactions for a vendor (supports optional ?page=&per_page=)."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    query = Transaction.query.filter_by(vendor_id=vendor_id).order_by(Transaction.timestamp.desc())
+    result, err = paginate_query(query)
+    if err:
+        return err
+    return jsonify(result)
+
 
 @app.post("/api/transactions")
 @require_auth
@@ -988,30 +1650,224 @@ def record_transaction():
 
     if "vendor_id" not in data or "amount" not in data:
         return jsonify({"error": "vendor_id and amount are required"}), 400
-    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != int(data["vendor_id"]):
-        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
     try:
+        vendor_id = parse_int(data["vendor_id"], "vendor_id")
         amount = parse_positive_number(data["amount"], "amount")
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    if data.get("mode", "upi") not in {"upi", "cash"}:
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+
+    buyer_id = data.get("buyer_id")
+    if buyer_id is not None and buyer_id != "":
+        try:
+            buyer_id = parse_int(buyer_id, "buyer_id")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        if not db.session.get(Buyer, buyer_id):
+            return jsonify({"error": "buyer_not_found"}), 400
+    else:
+        buyer_id = None
+
+    mode = data.get("mode", "upi")
+    if mode not in {"upi", "cash"}:
         return jsonify({"error": "invalid_mode"}), 400
 
     txn = Transaction(
-        vendor_id=data["vendor_id"],
-        buyer_id=data.get("buyer_id"),
+        vendor_id=vendor_id,
+        buyer_id=buyer_id,
         amount=amount,
-        mode=data.get("mode", "upi"),
+        mode=mode,
     )
     db.session.add(txn)
     db.session.commit()
     return jsonify(txn.to_dict()), 201
 
 
+# ---------- Produce Photos ----------
+
+
+@app.get("/api/vendors/<int:vendor_id>/photos")
+def list_vendor_photos(vendor_id):
+    """List persistent produce photos for a vendor."""
+    if not db.session.get(Vendor, vendor_id):
+        return jsonify({"error": "vendor_not_found"}), 404
+    photos = (
+        VendorPhoto.query.filter_by(vendor_id=vendor_id)
+        .order_by(VendorPhoto.created_at.desc(), VendorPhoto.id.desc())
+        .all()
+    )
+    return jsonify([p.to_dict() for p in photos])
+
+
+@app.post("/api/vendors/<int:vendor_id>/photos")
+@require_auth
+@require_role("vendor")
+def add_vendor_photo(vendor_id):
+    """Upload a produce photo (multipart file) or register an HTTP/HTTPS image URL."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+
+    if "file" in request.files:
+        uploaded = request.files["file"]
+        if not uploaded or not uploaded.filename:
+            return jsonify({"error": "file is required"}), 400
+        orig_name = secure_filename(uploaded.filename)
+        ext = os.path.splitext(orig_name)[1].lower()
+        if ext not in ALLOWED_IMAGE_EXTENSIONS:
+            return jsonify({"error": "unsupported_image_type", "message": "Use JPG, PNG, or WEBP images"}), 400
+        content = uploaded.read()
+        if len(content) == 0:
+            return jsonify({"error": "empty_file"}), 400
+        if len(content) > MAX_UPLOAD_BYTES:
+            return jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400
+
+        stored_name = f"vendor_{vendor_id}_{uuid4().hex[:12]}{ext}"
+        url, local_name = save_photo_bytes(
+            content,
+            stored_name,
+            app.config["UPLOAD_FOLDER"],
+            content_type=uploaded.mimetype or "image/jpeg",
+        )
+
+        caption = (request.form.get("caption") or "").strip()[:200] or None
+        photo = VendorPhoto(
+            vendor_id=vendor_id,
+            caption=caption,
+            url=url,
+            filename=local_name,
+        )
+        db.session.add(photo)
+        db.session.commit()
+        return jsonify(photo.to_dict()), 201
+
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body or multipart file is required"}), 400
+    url = str(data.get("url") or "").strip()
+    if not (url.startswith("http://") or url.startswith("https://")):
+        return jsonify({"error": "invalid_image_url", "message": "Provide an HTTP or HTTPS image URL"}), 400
+    caption = str(data.get("caption") or "").strip()[:200] or None
+    photo = VendorPhoto(vendor_id=vendor_id, caption=caption, url=url[:500])
+    db.session.add(photo)
+    db.session.commit()
+    return jsonify(photo.to_dict()), 201
+
+
+@app.delete("/api/vendors/<int:vendor_id>/photos/<int:photo_id>")
+@require_auth
+@require_role("vendor")
+def delete_vendor_photo(vendor_id, photo_id):
+    """Delete a saved produce photo."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    photo = db.session.get(VendorPhoto, photo_id)
+    if photo is None or photo.vendor_id != vendor_id:
+        return jsonify({"error": "photo_not_found"}), 404
+    delete_photo_file(photo.filename, app.config["UPLOAD_FOLDER"], photo.url)
+    db.session.delete(photo)
+    db.session.commit()
+    return jsonify({"deleted": photo_id})
+
+
+@app.get("/api/uploads/<path:filename>")
+def serve_uploaded_photo(filename):
+    """Serve an uploaded produce image."""
+    return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
+
+
+@app.post("/api/vendors/<int:vendor_id>/assistant")
+@require_auth
+@require_role("vendor")
+def vendor_assistant(vendor_id):
+    """Answer natural-language vendor business questions via the LangGraph StateGraph copilot."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    question = str(data.get("question") or "").strip()
+    if not question:
+        return jsonify({"error": "question is required"}), 400
+    ref_date = vendor_local_date(g.current_user.vendor_profile)
+    result = run_copilot(vendor_id, question, ref_date=ref_date, thread_id=data.get("thread_id"))
+    return jsonify(result)
+
+
+@app.post("/api/vendors/<int:vendor_id>/assistant/stream")
+@require_auth
+@require_role("vendor")
+def vendor_assistant_stream(vendor_id):
+    """Stream LangGraph StateGraph steps, trace spans, and final answer/interrupt via SSE."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    question = str(data.get("question") or "").strip()
+    if not question:
+        return jsonify({"error": "question is required"}), 400
+    ref_date = vendor_local_date(g.current_user.vendor_profile)
+    thread_id = data.get("thread_id")
+
+    @stream_with_context
+    def generate():
+        yield f"event: step\ndata: {json.dumps({'stage': 'guard_and_route', 'message': 'Checking guardrails & routing intent...'})}\n\n"
+        result = run_copilot(vendor_id, question, ref_date=ref_date, thread_id=thread_id)
+        for span in result.get("trace_spans", []):
+            yield f"event: trace\ndata: {json.dumps(span)}\n\n"
+        event_name = "interrupt" if result.get("status") == "interrupted" else "answer"
+        yield f"event: {event_name}\ndata: {json.dumps(result)}\n\n"
+        yield "event: done\ndata: {}\n\n"
+
+    return Response(generate(), mimetype="text/event-stream")
+
+
+@app.post("/api/vendors/<int:vendor_id>/assistant/resume")
+@require_auth
+@require_role("vendor")
+def vendor_assistant_resume(vendor_id):
+    """Resume an interrupted LangGraph HITL checkpoint with vendor approval decision."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict) or not data.get("thread_id"):
+        return jsonify({"error": "thread_id is required"}), 400
+    result = resume_copilot(
+        str(data["thread_id"]),
+        {"approved": bool(data.get("approved")), "token_paid": bool(data.get("token_paid"))},
+    )
+    return jsonify(result)
+
+
+@app.get("/api/vendors/<int:vendor_id>/anomalies")
+@require_auth
+@require_role("vendor")
+def vendor_anomalies(vendor_id):
+    """Return statistical sales/wastage anomalies and forecast backtest metrics."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    ref_date = vendor_local_date(g.current_user.vendor_profile)
+    return jsonify({
+        "anomalies": detect_vendor_anomalies(vendor_id, ref_date=ref_date),
+        "backtest": backtest_forecaster(vendor_id),
+    })
+
+
+@app.get("/api/vendors/<int:vendor_id>/eval")
+@require_auth
+@require_role("vendor")
+def vendor_evaluation(vendor_id):
+    """Run the golden evaluation harness for NLP, Hybrid RAG, Text-to-SQL, and PII masking."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    return jsonify(run_evaluation_suite(vendor_id=vendor_id))
+
+
 @app.post("/api/match-products")
 def match_products():
-    """Match free-form buyer text against the product catalog using a
-    FAISS vector index (character n-gram TF-IDF vectors under the hood).
+    """Match free-form buyer text against the product catalog using
+    difflib character similarity and token overlap.
     Handles messy input like 'thakkali 2kg, ulli konjam' without the
     buyer needing to pick exact names from a dropdown.
     ---
@@ -1063,7 +1919,8 @@ def health():
 
 
 if __name__ == "__main__":
+    from migrations import run_migrations
+    run_migrations(app)
     with app.app_context():
-        db.create_all()
         seed_demo_data()
     app.run(host="127.0.0.1", port=5000, debug=False, use_reloader=False)
