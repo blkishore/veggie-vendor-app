@@ -55,6 +55,7 @@ class Vendor(db.Model):
     trust_score = db.Column(db.Float, default=5.0)
     timezone = db.Column(db.String(64), default="Asia/Kolkata")
     upi_id = db.Column(db.String(100))
+    payment_qr_url = db.Column(db.String(500))
     created_at = db.Column(
         db.DateTime, default=lambda: datetime.now(timezone.utc))
 
@@ -80,6 +81,7 @@ class Vendor(db.Model):
             "trust_score": self.trust_score,
             "timezone": self.timezone,
             "upi_id": self.upi_id,
+            "payment_qr_url": self.payment_qr_url,
         }
 
 
@@ -145,6 +147,7 @@ class VendorProduct(db.Model):
     price = db.Column(db.Float, nullable=False, default=0.0)
     available = db.Column(db.Boolean, default=True)
     stock = db.Column(db.Float, default=0)
+    image_url = db.Column(db.String(500))
 
     product = db.relationship("Product")
 
@@ -160,6 +163,7 @@ class VendorProduct(db.Model):
             "price": self.price,
             "available": bool(self.available),
             "stock": self.stock,
+            "image_url": self.image_url,
         }
 
 
@@ -396,4 +400,30 @@ class KnowledgeChunk(db.Model):
             "title": self.title,
             "category": self.category,
             "content": self.content,
+        }
+
+
+class DeviceToken(db.Model):
+    """FCM / mobile push notification registration token per user device."""
+
+    __tablename__ = "device_tokens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    role = db.Column(db.String(20), nullable=False)
+    token = db.Column(db.String(512), unique=True, nullable=False)
+    platform = db.Column(db.String(20), nullable=False, default="android")
+    device_name = db.Column(db.String(120))
+    updated_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "role": self.role,
+            "platform": self.platform,
+            "device_name": self.device_name,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }

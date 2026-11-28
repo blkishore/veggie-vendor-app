@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { api, todayISO } from "../api.js";
 import DashboardLayout from "../components/DashboardLayout.jsx";
+import { useLanguage } from "../context/LanguageContext.jsx";
 import VendorOverview from "./VendorOverview.jsx";
 import VendorOrders from "./VendorOrders.jsx";
 import VendorProducts from "./VendorProducts.jsx";
@@ -19,6 +20,7 @@ export default function VendorDashboard({
   const outlet = useOutletContext() || {};
   const auth = outlet.auth || { user, profile };
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const [products, setProducts] = useState([]);
   const [summary, setSummary] = useState(null);
   const [procurement, setProcurement] = useState([]);
@@ -62,7 +64,7 @@ export default function VendorDashboard({
 
   return (
     <DashboardLayout
-      title={vendorName || "Vendor dashboard"}
+      title={vendorName || t("dashboard.defaultTitle")}
       user={auth?.user}
       profile={auth?.profile}
       activeTab={activeTab}
@@ -73,9 +75,9 @@ export default function VendorDashboard({
     >
       <div className="section-header">
         <div>
-          <h3 className="muted-title">A clear view of today's sales, orders, and tomorrow's plan.</h3>
+          <h3 className="muted-title">{t("dashboard.subtitle")}</h3>
         </div>
-        {onBack && <button className="ghost" type="button" onClick={onBack}>Back to workspace</button>}
+        {onBack && <button className="ghost" type="button" onClick={onBack}>{t("dashboard.back")}</button>}
       </div>
 
       {error && <div className="status-message error" role="alert">{error}</div>}

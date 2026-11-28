@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { api } from "../api.js";
+import { useLanguage } from "../context/LanguageContext.jsx";
 
 export default function AuthPage({ onLogin }) {
+  const { t } = useLanguage();
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({
     name: "",
@@ -36,7 +38,7 @@ export default function AuthPage({ onLogin }) {
       api.setAuthToken(payload.token);
       onLogin(payload);
     } catch (err) {
-      setError(err.message || "We couldn't sign you in. Please try again.");
+      setError(err.message || t("auth.signInError"));
     } finally {
       setSubmitting(false);
     }
@@ -52,27 +54,20 @@ export default function AuthPage({ onLogin }) {
   return (
     <div className="auth-layout">
       <section className="auth-aside" aria-labelledby="welcome-heading">
-        <p className="eyebrow">A fresher way to work</p>
-        <h2 id="welcome-heading">Your neighborhood market, made simpler.</h2>
-        <p>
-          Keep your daily business moving with clear orders, easy sales tracking,
-          and produce lists that help you plan ahead.
-        </p>
+        <p className="eyebrow">{t("auth.eyebrow")}</p>
+        <h2 id="welcome-heading">{t("auth.heroTitle")}</h2>
+        <p>{t("auth.heroDesc")}</p>
         <ul className="feature-list">
-          <li><span className="feature-check" aria-hidden="true">✓</span> Keep customer orders in one place</li>
-          <li><span className="feature-check" aria-hidden="true">✓</span> Track sales and daily performance</li>
-          <li><span className="feature-check" aria-hidden="true">✓</span> Plan tomorrow's produce with confidence</li>
+          <li><span className="feature-check" aria-hidden="true">✓</span> {t("auth.feat1")}</li>
+          <li><span className="feature-check" aria-hidden="true">✓</span> {t("auth.feat2")}</li>
+          <li><span className="feature-check" aria-hidden="true">✓</span> {t("auth.feat3")}</li>
         </ul>
       </section>
 
       <section className="auth-card" aria-labelledby="auth-heading">
         <div className="auth-heading">
-          <h2 id="auth-heading">{isRegistering ? "Create your account" : "Welcome back"}</h2>
-          <p>
-            {isRegistering
-              ? "A few details and you're ready to get started."
-              : "Sign in to pick up where you left off."}
-          </p>
+          <h2 id="auth-heading">{isRegistering ? t("auth.createTitle") : t("auth.welcomeTitle")}</h2>
+          <p>{isRegistering ? t("auth.createDesc") : t("auth.welcomeDesc")}</p>
         </div>
 
         {error && (
@@ -85,13 +80,13 @@ export default function AuthPage({ onLogin }) {
           {isRegistering && (
             <div className="field-row">
               <div className="field">
-                <label htmlFor="account-name">Your name</label>
+                <label htmlFor="account-name">{t("auth.yourName")}</label>
                 <input
                   id="account-name"
                   autoComplete="name"
                   value={form.name}
                   onChange={(event) => setForm({ ...form, name: event.target.value })}
-                  placeholder="e.g. Meena Kumar"
+                  placeholder={t("auth.yourNamePlaceholder")}
                   required
                 />
               </div>
@@ -100,7 +95,7 @@ export default function AuthPage({ onLogin }) {
 
           <div className="field-row">
             <div className="field">
-              <label htmlFor="account-phone">Phone number</label>
+              <label htmlFor="account-phone">{t("auth.phone")}</label>
               <input
                 id="account-phone"
                 type="tel"
@@ -108,7 +103,7 @@ export default function AuthPage({ onLogin }) {
                 autoComplete="tel"
                 value={form.phone}
                 onChange={(event) => setForm({ ...form, phone: event.target.value })}
-                placeholder="e.g. 98400 00000"
+                placeholder={t("auth.phonePlaceholder")}
                 required
               />
             </div>
@@ -116,7 +111,7 @@ export default function AuthPage({ onLogin }) {
 
           <div className="field-row">
             <div className="field">
-              <label htmlFor="account-password">Password</label>
+              <label htmlFor="account-password">{t("auth.password")}</label>
               <input
                 id="account-password"
                 type="password"
@@ -132,27 +127,29 @@ export default function AuthPage({ onLogin }) {
             <>
               <div className="field-row">
                 <div className="field">
-                  <label htmlFor="account-role">I am joining as a</label>
+                  <label htmlFor="account-role">{t("auth.roleLabel")}</label>
                   <select
                     id="account-role"
                     value={form.role}
                     onChange={(event) => setForm({ ...form, role: event.target.value })}
                   >
-                    <option value="vendor">Vendor</option>
-                    <option value="customer">Customer</option>
+                    <option value="vendor">{t("auth.roleVendor")}</option>
+                    <option value="customer">{t("auth.roleCustomer")}</option>
                   </select>
                 </div>
               </div>
               {form.role === "vendor" && (
                 <div className="field-row">
                   <div className="field">
-                    <label htmlFor="store-name">Business or stall name <span className="small-note">(optional)</span></label>
+                    <label htmlFor="store-name">
+                      {t("auth.storeName")} <span className="small-note">({t("common.optional")})</span>
+                    </label>
                     <input
                       id="store-name"
                       autoComplete="organization"
                       value={form.store_name}
                       onChange={(event) => setForm({ ...form, store_name: event.target.value })}
-                      placeholder="e.g. Meena's Fresh Market"
+                      placeholder={t("auth.storeNamePlaceholder")}
                     />
                   </div>
                 </div>
@@ -162,22 +159,22 @@ export default function AuthPage({ onLogin }) {
 
           <button className="primary" type="submit" disabled={submitting}>
             {submitting
-              ? "Please wait…"
+              ? t("common.pleaseWait")
               : isRegistering
-                ? "Create account"
-                : "Sign in"}
+                ? t("auth.createAccount")
+                : t("auth.signIn")}
           </button>
         </form>
 
         <div className="auth-switch">
-          <span>{isRegistering ? "Already have an account?" : "New to Veggie Vendor?"}</span>
+          <span>{isRegistering ? t("auth.alreadyAccount") : t("auth.newUser")}</span>
           <button
             className="text-button"
             type="button"
             onClick={() => changeMode(isRegistering ? "login" : "register")}
             disabled={submitting}
           >
-            {isRegistering ? "Sign in" : "Create account"}
+            {isRegistering ? t("auth.signIn") : t("auth.createAccount")}
           </button>
         </div>
       </section>

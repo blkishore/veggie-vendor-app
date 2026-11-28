@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, formatINR, todayISO } from "../api.js";
+import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
+import { startVoiceCapture } from "../utils/voice.js";
 
 export default function BuyerList({ vendorId, buyerId, buyerName }) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [searchParams] = useSearchParams();
   const qrVendorId = searchParams.get("vendor");
   const initialVendorPref = qrVendorId || vendorId || "";
@@ -14,6 +16,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
   const [quantities, setQuantities] = useState({});
   const [orderMode, setOrderMode] = useState("pickup");
   const [confirmation, setConfirmation] = useState(null);
+  const [copiedUpi, setCopiedUpi] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [vendors, setVendors] = useState([]);
@@ -22,18 +25,28 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [sending, setSending] = useState(false);
 
-  // Customer order history & cancellation
   const [myOrders, setMyOrders] = useState([]);
   const [cancellingId, setCancellingId] = useState(null);
 
-  // Tomorrow's list (fuzzy matcher + voice + pre-orders)
   const [freeText, setFreeText] = useState("");
   const [listening, setListening] = useState(false);
+  const [listeningTranscribing, setListeningTranscribing] = useState(false);
   const [matching, setMatching] = useState(false);
   const [parsedItems, setParsedItems] = useState([]);
   const [demandDate, setDemandDate] = useState(todayISO(1));
   const [submittingDemand, setSubmittingDemand] = useState(false);
   const [myDemand, setMyDemand] = useState([]);
+
+  // Conversational Chat & Voice Order state
+  const [chatInput, setChatInput] = useState("");
+  const [chatListening, setChatListening] = useState(false);
+  const [chatTranscribing, setChatTranscribing] = useState(false);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatMatched, setChatMatched] = useState([]);
+  const tomorrowRecorderRef = useRef(null);
+  const chatRecorderRef = useRef(null);
+  const speech = useSpeechSettings(lang);
 
   const orderItems = useMemo(
     () => Object.entries(quantities).filter(([, quantity]) => quantity > 0),
@@ -83,7 +96,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
         setVendors(vendorList);
         const preferred = vendorList.find((vendor) => Number(vendor.id) === Number(initialVendorPref));
         setCurrentVendorId(String(preferred?.id || vendorList[0]?.id || ""));
-        if (vendorList.length === 0) setError("There are no vendors available to order from yet.");
+        if (vendorList.length === 0) setError(t("customer.noVendors"));
       } catch (loadError) {
         if (active) setError(loadError.message);
       } finally {
@@ -95,7 +108,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
     return () => {
       active = false;
     };
-  }, [initialVendorPref, loadCustomerActivity]);
+  }, [initialVendorPref, loadCustomerActivity, t]);
 
   useEffect(() => {
     if (!currentVendorId) {
@@ -139,6 +152,8 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
     setCurrentVendorId(event.target.value);
     setQuantities({});
     setConfirmation(null);
+    setChatMessages([]);
+    setChatMatched([]);
     setError(null);
     setNotice(null);
   }
@@ -155,19 +170,30 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
     });
   }
 
+  async function handleCopyUpi(upi) {
+    if (!upi) return;
+    try {
+      await navigator.clipboard.writeText(upi);
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  }
+
   async function handleSend() {
     setError(null);
     setNotice(null);
     if (!buyerId) {
-      setError("Your customer profile isn't ready. Please sign in again.");
+      setError(t("guard.customerUnavailableDesc"));
       return;
     }
     if (!currentVendorId) {
-      setError("Choose a vendor before placing your order.");
+      setError(t("customer.yourVendor"));
       return;
     }
     if (orderItems.length === 0) {
-      setError("Add at least one product to your order.");
+      setError(t("customer.selectedWillAppear"));
       return;
     }
 
@@ -186,12 +212,13 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
         id: order.id,
         itemCount: orderItems.length,
         totalAmount: order.total_amount,
-        vendorName: currentVendor?.name || "your vendor",
+        vendorName: currentVendor?.name || "vendor",
         vendorUpi: currentVendor?.upi_id || null,
+        vendorPaymentQr: currentVendor?.payment_qr_url || null,
         mode: orderMode,
         summaryLines: orderItems.map(([productId, quantity]) => {
           const p = products.find((item) => item.product_id === Number(productId));
-          return `${p?.product_name || "Item"} × ${quantity} ${p?.unit || ""}`.trim();
+          return `${getLocalizedName(p, lang) || "Item"} × ${quantity} ${p?.unit || ""}`.trim();
         }),
       });
       setQuantities({});
@@ -209,7 +236,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
     setCancellingId(orderId);
     try {
       await api.updateOrderStatus(orderId, "cancelled");
-      setNotice(`Order #${orderId} cancelled.`);
+      setNotice(t("orders.statusUpdated", { id: orderId, status: t("orders.status.cancelled") }));
       await loadCustomerActivity();
     } catch (cancelError) {
       setError(cancelError.message);
@@ -219,21 +246,23 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
   }
 
   function handleVoiceInput() {
-    setError(null);
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setError("Voice input isn't supported in this browser. You can type your list directly.");
+    if (listening && tomorrowRecorderRef.current) {
+      tomorrowRecorderRef.current.stop();
       return;
     }
-    const recognition = new SpeechRecognition();
-    recognition.lang = lang === "ta" ? "ta-IN" : lang === "hi" ? "hi-IN" : "en-IN";
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-    setListening(true);
-
-    recognition.onresult = async (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || "";
-      if (transcript) {
+    setError(null);
+    tomorrowRecorderRef.current = startVoiceCapture({
+      lang,
+      transcribeFn: api.transcribeVoice,
+      onStart: () => setListening(true),
+      onTranscribing: (flag) => setListeningTranscribing(flag),
+      onEnd: () => {
+        setListening(false);
+        setListeningTranscribing(false);
+        tomorrowRecorderRef.current = null;
+      },
+      onError: (msg) => setError(msg),
+      onTranscript: async (transcript) => {
         const nextText = freeText ? `${freeText}, ${transcript}` : transcript;
         setFreeText(nextText);
         try {
@@ -248,17 +277,131 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
             }))
           );
         } catch {
-          // Allow user to submit Match produce manually
+          // Allow manual match
+        }
+      },
+    });
+  }
+
+  async function submitChatOrder(rawText) {
+    const msg = (rawText ?? chatInput).trim();
+    if (!msg) return;
+    setError(null);
+    setNotice(null);
+    setChatLoading(true);
+    setChatMessages((prev) => [...prev, { role: "user", text: msg }]);
+    if (!rawText) setChatInput("");
+    try {
+      const res = await api.customerChatOrder({
+        vendor_id: currentVendorId ? Number(currentVendorId) : null,
+        message: msg,
+      });
+      setChatMessages((prev) => [...prev, { role: "assistant", text: res.reply }]);
+      setChatMatched(res.matched_items || []);
+      if (speech.autoSpeak && res.reply) {
+        speech.speak(res.reply);
+      }
+      if (res.intent === "cancel_last_order") {
+        setNotice(res.reply);
+        await loadCustomerActivity();
+      }
+    } catch (chatError) {
+      setError(chatError.message);
+    } finally {
+      setChatLoading(false);
+    }
+  }
+
+  function handleChatVoice() {
+    if (chatListening && chatRecorderRef.current) {
+      chatRecorderRef.current.stop();
+      return;
+    }
+    setError(null);
+    chatRecorderRef.current = startVoiceCapture({
+      lang,
+      transcribeFn: api.transcribeVoice,
+      onStart: () => setChatListening(true),
+      onTranscribing: (flag) => setChatTranscribing(flag),
+      onEnd: () => {
+        setChatListening(false);
+        setChatTranscribing(false);
+        chatRecorderRef.current = null;
+      },
+      onError: (msg) => setError(msg),
+      onTranscript: (transcript) => {
+        const nextText = chatInput ? `${chatInput}, ${transcript}` : transcript;
+        setChatInput(nextText);
+        submitChatOrder(nextText);
+      },
+    });
+  }
+
+  function handleAddChatToCart() {
+    const applicable = chatMatched.filter(
+      (it) => it.product_id && (it.available_now || it.action === "remove")
+    );
+    if (applicable.length === 0) return;
+    const hasMutateAction = applicable.some(
+      (it) => it.action === "remove" || it.action === "set"
+    );
+    setQuantities((prev) => {
+      const next = { ...prev };
+      for (const item of applicable) {
+        const pid = item.product_id;
+        const action = item.action || "add";
+        if (action === "remove") {
+          delete next[pid];
+          continue;
+        }
+        const maxStock = item.max_stock > 0 ? item.max_stock : null;
+        let qty =
+          action === "set"
+            ? Number(item.quantity || 0)
+            : Number(next[pid] || 0) + Number(item.quantity || 1);
+        if (maxStock !== null) qty = Math.min(qty, maxStock);
+        if (qty <= 0) {
+          delete next[pid];
+        } else {
+          next[pid] = Math.round(qty * 100) / 100;
         }
       }
-      setListening(false);
-    };
-    recognition.onerror = () => {
-      setListening(false);
-      setError("Could not capture voice audio. Check microphone permissions and try again.");
-    };
-    recognition.onend = () => setListening(false);
-    recognition.start();
+      return next;
+    });
+    setActiveMode("order");
+    setConfirmation(null);
+    setNotice(
+      hasMutateAction
+        ? t("chat.cartUpdated")
+        : t("chat.addedToCart", { count: applicable.length })
+    );
+  }
+
+  async function handlePreorderFromChat() {
+    if (!currentVendorId) return;
+    const candidates = chatMatched.filter((it) => !it.available_now && it.product_id && Number(it.quantity) > 0);
+    if (candidates.length === 0) return;
+    setSubmittingDemand(true);
+    setError(null);
+    try {
+      await Promise.all(
+        candidates.map((item) =>
+          api.submitDemand({
+            vendor_id: Number(currentVendorId),
+            product_id: Number(item.product_id),
+            quantity: Number(item.quantity),
+            requested_for_date: demandDate,
+          })
+        )
+      );
+      setNotice(`${candidates.length} · ${demandDate}`);
+      setChatMatched((prev) => prev.filter((it) => it.available_now));
+      await loadCustomerActivity();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmittingDemand(false);
+    }
   }
 
   async function handleParseText(event) {
@@ -266,7 +409,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
     setError(null);
     setNotice(null);
     if (!freeText.trim()) {
-      setError("Type at least one item (for example: thakkali 2kg, vengayam 1kg).");
+      setError(t("customer.smartListHelper"));
       return;
     }
     setMatching(true);
@@ -292,12 +435,12 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
     setError(null);
     setNotice(null);
     if (!currentVendorId) {
-      setError("Choose a vendor first.");
+      setError(t("customer.yourVendor"));
       return;
     }
     const validItems = parsedItems.filter((item) => item.product_id && Number(item.quantity) > 0);
     if (validItems.length === 0) {
-      setError("Match or select at least one valid product and quantity.");
+      setError(t("customer.reviewMatched"));
       return;
     }
     setSubmittingDemand(true);
@@ -314,7 +457,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
       );
       setParsedItems([]);
       setFreeText("");
-      setNotice(`Sent ${validItems.length} pre-order item(s) to ${currentVendor?.name || "your vendor"} for ${demandDate}.`);
+      setNotice(`${validItems.length} · ${demandDate}`);
       await loadCustomerActivity();
     } catch (submitError) {
       setError(submitError.message);
@@ -323,26 +466,37 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
     }
   }
 
+  const modeLabel = orderMode === "delivery" ? t("customer.delivery") : t("customer.pickup");
+  const cartActionCount = chatMatched.filter(
+    (it) => it.product_id && (it.available_now || it.action === "remove")
+  ).length;
+  const hasCartEditAction = chatMatched.some(
+    (it) => it.action === "remove" || it.action === "set"
+  );
+  const preorderChatCount = chatMatched.filter(
+    (it) => !it.available_now && it.action !== "remove" && it.product_id
+  ).length;
+
   return (
     <div>
       <div className="section-header customer-order-header">
         <div className="section-intro">
-          <p className="eyebrow">Fresh from your local market</p>
-          <h2>Build your shopping list</h2>
-          <p>Hi {buyerName || "there"} — choose a vendor to order now or pre-order tomorrow's produce.</p>
+          <p className="eyebrow">{t("customer.eyebrow")}</p>
+          <h2>{t("customer.heading")}</h2>
+          <p>{t("customer.greeting", { name: buyerName || "" })}</p>
         </div>
         <div className="field vendor-picker">
-          <label htmlFor="order-vendor">Your vendor</label>
+          <label htmlFor="order-vendor">{t("customer.yourVendor")}</label>
           <select
             id="order-vendor"
             value={currentVendorId}
             onChange={chooseVendor}
             disabled={loadingVendors || vendors.length === 0 || sending}
           >
-            {vendors.length === 0 && <option value="">No vendors available</option>}
+            {vendors.length === 0 && <option value="">{t("customer.noVendors")}</option>}
             {vendors.map((vendor) => {
               const distance = vendor.distance_km != null ? ` (${vendor.distance_km} km)` : "";
-              const statusLabel = vendor.available === false ? " · Closed" : "";
+              const statusLabel = vendor.available === false ? ` · ${t("customer.closed")}` : "";
               return (
                 <option key={vendor.id} value={vendor.id}>
                   {vendor.name}{distance}{statusLabel}
@@ -361,7 +515,16 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
           className={`mode-tab${activeMode === "order" ? " active" : ""}`}
           onClick={() => { setActiveMode("order"); setError(null); setNotice(null); }}
         >
-          Order now
+          {t("customer.orderNow")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeMode === "chat"}
+          className={`mode-tab${activeMode === "chat" ? " active" : ""}`}
+          onClick={() => { setActiveMode("chat"); setError(null); setNotice(null); }}
+        >
+          💬 {t("chat.customerTab")}
         </button>
         <button
           type="button"
@@ -370,7 +533,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
           className={`mode-tab${activeMode === "tomorrow" ? " active" : ""}`}
           onClick={() => { setActiveMode("tomorrow"); setError(null); setNotice(null); }}
         >
-          Tomorrow's list (Smart match)
+          {t("customer.tomorrowsList")}
         </button>
       </div>
 
@@ -382,22 +545,56 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
           <div className="status-message info order-date-note">
             <span>
               {currentVendor?.opening_hours
-                ? `${currentVendor.name} hours: ${currentVendor.opening_hours}. `
+                ? `${t("customer.vendorHours", { name: currentVendor.name, hours: currentVendor.opening_hours })} `
                 : ""}
-              Your vendor will receive this {orderMode} order as soon as you place it.
+              {t("customer.receiveOrderNote", { mode: modeLabel })}
             </span>
           </div>
 
           {confirmation ? (
             <section className="card order-confirmation" aria-live="polite">
               <div className="role-icon" aria-hidden="true">✓</div>
-              <p className="eyebrow">Order received</p>
-              <h2>Thanks for your order, {buyerName || "there"}.</h2>
+              <p className="eyebrow">{t("customer.orderReceived")}</p>
+              <h2>{t("customer.thanks", { name: buyerName || "" })}</h2>
               <p>
-                {confirmation.mode === "delivery" ? "Delivery" : "Pickup"} order #{confirmation.id} with{" "}
-                {confirmation.vendorName} has been placed ({confirmation.itemCount}{" "}
-                {confirmation.itemCount === 1 ? "item" : "items"} · {formatINR(confirmation.totalAmount)}).
+                {t("customer.orderPlacedSummary", {
+                  mode: confirmation.mode === "delivery" ? t("customer.delivery") : t("customer.pickup"),
+                  id: confirmation.id,
+                  vendor: confirmation.vendorName,
+                  count: confirmation.itemCount === 1
+                    ? t("orders.itemSingle", { count: confirmation.itemCount })
+                    : t("orders.itemPlural", { count: confirmation.itemCount }),
+                  total: formatINR(confirmation.totalAmount),
+                })}
               </p>
+
+              {(confirmation.vendorPaymentQr || confirmation.vendorUpi) && (
+                <div className="payment-box">
+                  <p className="small-note" style={{ marginBottom: "10px" }}>{t("customer.scanPayQr")}</p>
+                  {confirmation.vendorPaymentQr && (
+                    <div className="qr-box" style={{ margin: "0 auto 12px" }}>
+                      <img
+                        src={api.resolveAssetUrl(confirmation.vendorPaymentQr)}
+                        alt={t("settings.paymentQrHeading")}
+                        className="payment-qr-img"
+                      />
+                    </div>
+                  )}
+                  {confirmation.vendorUpi && (
+                    <div className="button-row" style={{ justifyContent: "center", marginBottom: "12px" }}>
+                      <span className="status-pill confirmed">UPI: {confirmation.vendorUpi}</span>
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => handleCopyUpi(confirmation.vendorUpi)}
+                      >
+                        {copiedUpi ? t("common.copied") : t("common.copy")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="button-row" style={{ justifyContent: "center" }}>
                 {confirmation.vendorUpi && (
                   <a
@@ -405,7 +602,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                     style={{ textDecoration: "none" }}
                     href={`upi://pay?pa=${encodeURIComponent(confirmation.vendorUpi)}&pn=${encodeURIComponent(confirmation.vendorName)}&am=${encodeURIComponent(confirmation.totalAmount)}&cu=INR&tn=${encodeURIComponent(`Order #${confirmation.id}`)}`}
                   >
-                    Pay {formatINR(confirmation.totalAmount)} via UPI
+                    {t("customer.payViaUpi", { amount: formatINR(confirmation.totalAmount) })}
                   </a>
                 )}
                 <a
@@ -414,13 +611,13 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                   target="_blank"
                   rel="noopener noreferrer"
                   href={`https://wa.me/?text=${encodeURIComponent(
-                    `Order #${confirmation.id} (${confirmation.mode}) for ${confirmation.vendorName}:\n${(confirmation.summaryLines || []).join("\n")}\nTotal: ${formatINR(confirmation.totalAmount)}`
+                    `Order #${confirmation.id} (${confirmation.mode}) - ${confirmation.vendorName}:\n${(confirmation.summaryLines || []).join("\n")}\nTotal: ${formatINR(confirmation.totalAmount)}`
                   )}`}
                 >
-                  Share on WhatsApp
+                  {t("customer.shareWhatsapp")}
                 </a>
                 <button className="ghost" type="button" onClick={() => setConfirmation(null)}>
-                  Start another order
+                  {t("customer.startAnother")}
                 </button>
               </div>
             </section>
@@ -429,20 +626,18 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
               <section className="card" aria-labelledby="produce-heading">
                 <div className="section-title-row">
                   <div>
-                    <h3 id="produce-heading">Available produce</h3>
-                    <span className="small-note">Choose quantities for your order.</span>
+                    <h3 id="produce-heading">{t("customer.availableProduce")}</h3>
+                    <span className="small-note">{t("customer.chooseQuantities")}</span>
                   </div>
                 </div>
 
                 {loadingVendors || loadingCatalog ? (
                   <div className="loading-state" role="status">
                     <span className="loading-spinner" aria-hidden="true" />
-                    Loading this vendor's produce…
+                    {t("customer.loadingProduce")}
                   </div>
                 ) : products.length === 0 ? (
-                  <p className="empty-state">
-                    This vendor has no available products listed right now. Choose another vendor or try Tomorrow's list.
-                  </p>
+                  <p className="empty-state">{t("customer.noProduce")}</p>
                 ) : (
                   <div className="product-grid">
                     {products.map((product) => {
@@ -451,10 +646,24 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                       const maxStock = product.stock > 0 ? product.stock : null;
                       return (
                         <article key={product.product_id} className="product-card">
+                          {product.image_url && (
+                            <img
+                              className="product-thumb"
+                              src={api.resolveAssetUrl(product.image_url)}
+                              alt={getLocalizedName(product, lang)}
+                              loading="lazy"
+                            />
+                          )}
                           <div>
                             <div className="product-name">{getLocalizedName(product, lang)}</div>
-                            <div className="order-meta">{formatINR(product.price)} per {product.unit}</div>
-                            {maxStock && <div className="order-meta">In stock: {maxStock} {product.unit}</div>}
+                            <div className="order-meta">
+                              {t("products.perUnit", { price: formatINR(product.price), unit: product.unit })}
+                            </div>
+                            {maxStock && (
+                              <div className="order-meta">
+                                {t("customer.inStock", { stock: maxStock, unit: product.unit })}
+                              </div>
+                            )}
                           </div>
                           <div className="quantity-controls">
                             <button
@@ -488,22 +697,26 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
 
               <aside className="card order-summary-panel" aria-labelledby="order-summary-heading">
                 <div className="section-title-row">
-                  <h3 id="order-summary-heading">Your order</h3>
-                  <span className="status-pill">{orderItems.length} {orderItems.length === 1 ? "item" : "items"}</span>
+                  <h3 id="order-summary-heading">{t("customer.yourOrder")}</h3>
+                  <span className="status-pill">
+                    {orderItems.length === 1
+                      ? t("orders.itemSingle", { count: orderItems.length })
+                      : t("orders.itemPlural", { count: orderItems.length })}
+                  </span>
                 </div>
                 <div className="field" style={{ marginBottom: "14px" }}>
-                  <label htmlFor="fulfillment-mode">Fulfillment</label>
+                  <label htmlFor="fulfillment-mode">{t("customer.fulfillment")}</label>
                   <select
                     id="fulfillment-mode"
                     value={orderMode}
                     onChange={(event) => setOrderMode(event.target.value)}
                   >
-                    <option value="pickup">Pickup at stall</option>
-                    <option value="delivery">Local delivery</option>
+                    <option value="pickup">{t("customer.pickup")}</option>
+                    <option value="delivery">{t("customer.delivery")}</option>
                   </select>
                 </div>
                 {orderItems.length === 0 ? (
-                  <p className="empty-state">Your selected produce will appear here.</p>
+                  <p className="empty-state">{t("customer.selectedWillAppear")}</p>
                 ) : (
                   <>
                     <div className="order-list">
@@ -518,7 +731,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                       })}
                     </div>
                     <div className="order-total">
-                      <span>Estimated total</span>
+                      <span>{t("customer.estimatedTotal")}</span>
                       <strong>{formatINR(orderTotal)}</strong>
                     </div>
                   </>
@@ -529,9 +742,36 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                   onClick={handleSend}
                   disabled={sending || loadingVendors || loadingCatalog || orderItems.length === 0}
                 >
-                  {sending ? "Placing your order…" : `Place ${orderMode} order`}
+                  {sending ? t("customer.placingOrder") : t("customer.placeOrder", { mode: modeLabel })}
                 </button>
-                <p className="small-note">No payment is collected in the app.</p>
+                <p className="small-note">{t("customer.noPaymentCollected")}</p>
+
+                {(currentVendor?.payment_qr_url || currentVendor?.upi_id) && (
+                  <div className="payment-box" style={{ marginTop: "14px" }}>
+                    <div className="field-label" style={{ marginBottom: "8px" }}>{t("customer.paymentInfoHeading")}</div>
+                    {currentVendor.payment_qr_url && (
+                      <div className="qr-box" style={{ marginBottom: "8px" }}>
+                        <img
+                          src={api.resolveAssetUrl(currentVendor.payment_qr_url)}
+                          alt={t("settings.paymentQrHeading")}
+                          className="payment-qr-img"
+                        />
+                      </div>
+                    )}
+                    {currentVendor.upi_id && (
+                      <div className="button-row" style={{ justifyContent: "space-between" }}>
+                        <span className="small-note"><strong>UPI:</strong> {currentVendor.upi_id}</span>
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={() => handleCopyUpi(currentVendor.upi_id)}
+                        >
+                          {copiedUpi ? t("common.copied") : t("common.copy")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </aside>
             </div>
           )}
@@ -539,23 +779,27 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
           {myOrders.length > 0 && (
             <section className="card" style={{ marginTop: "18px" }} aria-labelledby="my-orders-heading">
               <div className="section-title-row">
-                <h3 id="my-orders-heading">Your recent orders</h3>
-                <span className="small-note">{myOrders.length} total</span>
+                <h3 id="my-orders-heading">{t("customer.recentOrders")}</h3>
+                <span className="small-note">{myOrders.length} {t("common.total")}</span>
               </div>
               <div className="order-list">
                 {myOrders.slice(0, 5).map((order) => {
                   const status = (order.status || "pending").toLowerCase();
                   const canCancel = status === "pending" || status === "accepted";
+                  const itemCount = order.items?.length || 0;
                   return (
                     <article key={order.id} className="order-card order-card-stack">
                       <div>
-                        <div className="order-title">Order #{order.id} · {order.mode}</div>
+                        <div className="order-title">{t("orders.orderNumber", { id: order.id })} · {order.mode}</div>
                         <div className="order-meta">
-                          {order.items?.length || 0} items · {formatINR(order.total_amount)}
+                          {itemCount === 1
+                            ? t("orders.itemSingle", { count: itemCount })
+                            : t("orders.itemPlural", { count: itemCount })}{" "}
+                          · {formatINR(order.total_amount)}
                         </div>
                       </div>
                       <div className="order-actions">
-                        <span className={`status-pill ${status}`}>{status}</span>
+                        <span className={`status-pill ${status}`}>{t(`orders.status.${status}`)}</span>
                         {canCancel && (
                           <button
                             className="ghost"
@@ -563,7 +807,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                             disabled={cancellingId === order.id}
                             onClick={() => handleCancelOrder(order.id)}
                           >
-                            Cancel
+                            {t("common.cancel")}
                           </button>
                         )}
                       </div>
@@ -574,17 +818,133 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
             </section>
           )}
         </>
+      ) : activeMode === "chat" ? (
+        <section className="card" aria-labelledby="customer-chat-heading">
+          <h3 id="customer-chat-heading">💬 {t("chat.customerTitle")}</h3>
+          <p className="helper-text">{t("chat.customerSub")}</p>
+          <SpeechControls speech={speech} t={t} />
+
+          {chatMessages.length > 0 && (
+            <div className="chat-thread" aria-live="polite">
+              {chatMessages.map((msg, idx) => (
+                <div key={idx} className={`chat-bubble ${msg.role}`}>
+                  <div className="chat-bubble-row">
+                    <div>{msg.text}</div>
+                    {msg.role === "assistant" && msg.text && (
+                      <button
+                        type="button"
+                        className="ghost chat-speak-btn"
+                        aria-label={t("chat.speakReply")}
+                        onClick={() => speech.speak(msg.text)}
+                      >
+                        🔊 {t("chat.speakReply")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {chatMatched.length > 0 && (
+            <div className="chat-items-preview" style={{ marginBottom: "14px" }}>
+              {chatMatched.map((item, idx) => {
+                const action = item.action || "add";
+                const tagClass =
+                  action === "remove"
+                    ? "cancelled"
+                    : item.available_now
+                      ? "confirmed"
+                      : item.product_id
+                        ? "pending"
+                        : "cancelled";
+                const tagLabel =
+                  action === "remove"
+                    ? t("chat.actionRemove")
+                    : action === "set" && item.available_now
+                      ? t("chat.actionSet")
+                      : item.available_now
+                        ? t("chat.availableTag")
+                        : item.product_id
+                          ? t("chat.preorderTag")
+                          : t("chat.unrecognizedTag");
+                return (
+                  <div key={`${item.input_text}-${idx}`} className="chat-item-row">
+                    <div>
+                      <div className="product-name">{getLocalizedName(item, lang)}</div>
+                      <div className="order-meta">
+                        {action === "remove"
+                          ? t("chat.actionRemove")
+                          : `${item.quantity} ${item.unit}${item.price != null ? ` · ${formatINR(item.price)}/${item.unit}` : ""}`}
+                      </div>
+                    </div>
+                    <div className="order-actions">
+                      <span className={`status-pill ${tagClass}`}>
+                        {tagLabel}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="button-row">
+                {cartActionCount > 0 && (
+                  <button type="button" className="primary" onClick={handleAddChatToCart}>
+                    {hasCartEditAction ? t("chat.applyCartChanges") : t("chat.addToOrder")} ({cartActionCount})
+                  </button>
+                )}
+                {preorderChatCount > 0 && (
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={submittingDemand}
+                    onClick={handlePreorderFromChat}
+                  >
+                    {t("chat.sendPreorder")} ({preorderChatCount})
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submitChatOrder();
+            }}
+            className="gallery-form"
+          >
+            <input
+              aria-label={t("chat.customerTitle")}
+              placeholder={t("chat.customerPlaceholder")}
+              value={chatInput}
+              onChange={(event) => setChatInput(event.target.value)}
+            />
+            <button className="primary" type="submit" disabled={chatLoading || chatTranscribing || !chatInput.trim()}>
+              {chatLoading ? t("customer.matching") : t("chat.findItems")}
+            </button>
+            <button
+              className="ghost"
+              type="button"
+              disabled={chatLoading || chatTranscribing}
+              onClick={handleChatVoice}
+            >
+              🎤 {chatTranscribing
+                ? t("chat.transcribing")
+                : chatListening
+                  ? t("chat.stopListening")
+                  : t("customer.speakList")}
+            </button>
+          </form>
+        </section>
       ) : (
         <div className="grid-2">
           <section className="card" aria-labelledby="smart-list-heading">
-            <h3 id="smart-list-heading">Send tomorrow's list</h3>
-            <p className="helper-text">
-              Type naturally in English or transliterated Tamil/Hindi (e.g. "thakkali 2kg, vengayam 1kg, kothamalli").
-            </p>
+            <h3 id="smart-list-heading">{t("customer.sendTomorrowsList")}</h3>
+            <p className="helper-text">{t("customer.smartListHelper")}</p>
             <form onSubmit={handleParseText}>
               <div className="field-row">
                 <div className="field">
-                  <label htmlFor="demand-for-date">Pickup date</label>
+                  <label htmlFor="demand-for-date">{t("orders.pickupDate")}</label>
                   <input
                     id="demand-for-date"
                     type="date"
@@ -595,7 +955,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                 </div>
               </div>
               <div className="field">
-                <label htmlFor="free-text-list">Your produce list</label>
+                <label htmlFor="free-text-list">{t("customer.yourProduceList")}</label>
                 <textarea
                   id="free-text-list"
                   rows={3}
@@ -605,30 +965,34 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                 />
               </div>
               <div className="button-row" style={{ marginTop: "12px" }}>
-                <button className="primary" type="submit" disabled={matching}>
-                  {matching ? "Matching…" : "Match produce"}
+                <button className="primary" type="submit" disabled={matching || listeningTranscribing}>
+                  {matching ? t("customer.matching") : t("customer.matchProduce")}
                 </button>
                 <button
                   className="ghost"
                   type="button"
                   onClick={handleVoiceInput}
-                  disabled={listening || matching}
+                  disabled={matching || listeningTranscribing}
                 >
-                  {listening ? "Listening…" : "🎤 Speak list"}
+                  🎤 {listeningTranscribing
+                    ? t("chat.transcribing")
+                    : listening
+                      ? t("chat.stopListening")
+                      : t("customer.speakList")}
                 </button>
               </div>
             </form>
 
             {parsedItems.length > 0 && (
               <div style={{ marginTop: "20px" }}>
-                <h4>Review matched items</h4>
+                <h4>{t("customer.reviewMatched")}</h4>
                 <div className="order-list">
                   {parsedItems.map((item, idx) => (
                     <div key={item.key} className="order-card order-card-stack">
                       <div style={{ flex: 1 }}>
                         <div className="order-title">"{item.input_text}"</div>
                         <div className="order-meta">
-                          Match confidence: {Math.round(item.confidence * 100)}%
+                          {t("customer.matchConfidence", { pct: Math.round(item.confidence * 100) })}
                         </div>
                       </div>
                       <div className="order-actions">
@@ -643,7 +1007,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                             );
                           }}
                         >
-                          <option value="">Skip / Select…</option>
+                          <option value="">{t("customer.skipSelect")}</option>
                           {allCatalogProducts.map((p) => (
                             <option key={p.id} value={p.id}>
                               {getLocalizedName(p, lang)} ({p.unit})
@@ -676,17 +1040,17 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                   disabled={submittingDemand}
                   onClick={handleSubmitDemand}
                 >
-                  {submittingDemand ? "Sending list…" : "Submit tomorrow's list"}
+                  {submittingDemand ? t("customer.sendingList") : t("customer.submitTomorrowsList")}
                 </button>
               </div>
             )}
           </section>
 
           <section className="card" aria-labelledby="my-demand-heading">
-            <h3 id="my-demand-heading">Your submitted pre-orders</h3>
-            <p className="helper-text">Your vendor uses these to plan tomorrow's market purchase.</p>
+            <h3 id="my-demand-heading">{t("customer.submittedPreorders")}</h3>
+            <p className="helper-text">{t("customer.submittedPreordersSub")}</p>
             {myDemand.length === 0 ? (
-              <p className="empty-state">No pre-orders submitted yet.</p>
+              <p className="empty-state">{t("customer.noPreorders")}</p>
             ) : (
               <div className="order-list">
                 {myDemand.slice(0, 8).map((req) => (
@@ -694,10 +1058,10 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                     <div>
                       <div className="order-title">{getLocalizedName(req, lang)} · {req.quantity}</div>
                       <div className="order-meta">
-                        For {req.requested_for_date} · {req.payment_status === "token_paid" ? "Token paid" : "Unpaid"}
+                        {t("orders.forDate", { date: req.requested_for_date })} · {req.payment_status === "token_paid" ? t("orders.tokenPaid") : t("orders.unpaid")}
                       </div>
                     </div>
-                    <span className={`status-pill ${req.status}`}>{req.status}</span>
+                    <span className={`status-pill ${req.status}`}>{t(`orders.status.${req.status}`)}</span>
                   </div>
                 ))}
               </div>

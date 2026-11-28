@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import { useLanguage } from "../context/LanguageContext.jsx";
+import { compressImageFile } from "../utils/imageCompress.js";
 
 export default function VendorSettings({ vendorId, profile }) {
   const { updateProfile } = useAuth();
+  const { t } = useLanguage();
   const [form, setForm] = useState({
     name: profile?.name || "",
     opening_hours: profile?.opening_hours || "09:00-21:00",
@@ -12,7 +15,9 @@ export default function VendorSettings({ vendorId, profile }) {
     available: profile?.available ?? true,
     is_mobile: profile?.is_mobile ?? false,
   });
+  const [qrUrlInput, setQrUrlInput] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savingQr, setSavingQr] = useState(false);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -45,11 +50,63 @@ export default function VendorSettings({ vendorId, profile }) {
         is_mobile: form.is_mobile,
       });
       updateProfile(updated);
-      setNotice("Business settings updated.");
+      setNotice(t("settings.updated"));
     } catch (saveError) {
       setError(saveError.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handlePaymentQrUpload(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError(null);
+    setNotice(null);
+    setSavingQr(true);
+    try {
+      const compressed = await compressImageFile(file);
+      const updated = await api.uploadVendorPaymentQrFile(vendorId, compressed);
+      updateProfile(updated);
+      setNotice(t("settings.paymentQrSaved"));
+    } catch (uploadError) {
+      setError(uploadError.message);
+    } finally {
+      setSavingQr(false);
+    }
+  }
+
+  async function handlePaymentQrUrlSave(event) {
+    event.preventDefault();
+    if (!qrUrlInput.trim()) return;
+    setError(null);
+    setNotice(null);
+    setSavingQr(true);
+    try {
+      const updated = await api.setVendorPaymentQrUrl(vendorId, qrUrlInput.trim());
+      updateProfile(updated);
+      setQrUrlInput("");
+      setNotice(t("settings.paymentQrSaved"));
+    } catch (qrError) {
+      setError(qrError.message);
+    } finally {
+      setSavingQr(false);
+    }
+  }
+
+  async function handleRemovePaymentQr() {
+    setError(null);
+    setNotice(null);
+    setSavingQr(true);
+    try {
+      const updated = await api.deleteVendorPaymentQr(vendorId);
+      updateProfile(updated);
+      setNotice(t("settings.paymentQrRemoved"));
+    } catch (removeError) {
+      setError(removeError.message);
+    } finally {
+      setSavingQr(false);
     }
   }
 
@@ -74,7 +131,7 @@ export default function VendorSettings({ vendorId, profile }) {
         location_lng: Number(coords.lng.toFixed(6)),
       });
       updateProfile(updated);
-      setNotice(`Updated stall GPS to ${updated.location_lat}, ${updated.location_lng}.`);
+      setNotice(t("settings.gpsUpdated", { lat: updated.location_lat, lng: updated.location_lng }));
     } catch (gpsError) {
       setError(gpsError.message || "Couldn't read your current GPS location.");
     } finally {
@@ -88,9 +145,9 @@ export default function VendorSettings({ vendorId, profile }) {
   async function handleCopyLink() {
     try {
       await navigator.clipboard.writeText(storefrontUrl);
-      setNotice("Storefront link copied to clipboard.");
+      setNotice(t("settings.linkCopied"));
     } catch {
-      setNotice(`Storefront link: ${storefrontUrl}`);
+      setNotice(storefrontUrl);
     }
   }
 
@@ -98,8 +155,8 @@ export default function VendorSettings({ vendorId, profile }) {
     <div>
       <div className="section-header">
         <div>
-          <h3>Business settings</h3>
-          <span className="small-note">Manage your store visibility, hours, and cart details.</span>
+          <h3>{t("settings.heading")}</h3>
+          <span className="small-note">{t("settings.subheading")}</span>
         </div>
       </div>
 
@@ -109,7 +166,7 @@ export default function VendorSettings({ vendorId, profile }) {
       <form onSubmit={handleSave} aria-busy={saving}>
         <div className="field-row">
           <div className="field">
-            <label htmlFor="settings-name">Business name</label>
+            <label htmlFor="settings-name">{t("settings.businessName")}</label>
             <input
               id="settings-name"
               value={form.name}
@@ -118,7 +175,7 @@ export default function VendorSettings({ vendorId, profile }) {
             />
           </div>
           <div className="field">
-            <label htmlFor="settings-hours">Opening hours (24h HH:MM-HH:MM)</label>
+            <label htmlFor="settings-hours">{t("settings.openingHours")}</label>
             <input
               id="settings-hours"
               value={form.opening_hours}
@@ -128,24 +185,24 @@ export default function VendorSettings({ vendorId, profile }) {
             />
           </div>
           <div className="field">
-            <label htmlFor="settings-category">Category</label>
+            <label htmlFor="settings-category">{t("settings.category")}</label>
             <select
               id="settings-category"
               value={form.category}
               onChange={(event) => setForm({ ...form, category: event.target.value })}
             >
-              <option value="vegetable">Vegetables</option>
-              <option value="fruits">Fruits</option>
-              <option value="other">Mixed produce</option>
+              <option value="vegetable">{t("settings.catVeg")}</option>
+              <option value="fruits">{t("settings.catFruits")}</option>
+              <option value="other">{t("settings.catMixed")}</option>
             </select>
           </div>
           <div className="field">
-            <label htmlFor="settings-upi">UPI ID (for customer pay links)</label>
+            <label htmlFor="settings-upi">{t("settings.upiId")}</label>
             <input
               id="settings-upi"
               value={form.upi_id}
               onChange={(event) => setForm({ ...form, upi_id: event.target.value })}
-              placeholder="e.g. stallname@upi"
+              placeholder={t("settings.upiPlaceholder")}
             />
           </div>
         </div>
@@ -157,7 +214,7 @@ export default function VendorSettings({ vendorId, profile }) {
               checked={form.available}
               onChange={(event) => setForm({ ...form, available: event.target.checked })}
             />
-            <span>Store is open and accepting orders</span>
+            <span>{t("settings.storeOpen")}</span>
           </label>
           <label className="checkbox-row">
             <input
@@ -165,32 +222,32 @@ export default function VendorSettings({ vendorId, profile }) {
               checked={form.is_mobile}
               onChange={(event) => setForm({ ...form, is_mobile: event.target.checked })}
             />
-            <span>Mobile cart vendor</span>
+            <span>{t("settings.mobileCart")}</span>
           </label>
         </div>
 
         <div className="profile-grid" style={{ margin: "18px 0" }}>
           <div>
-            <div className="field-label">Contact phone</div>
-            <div className="profile-value">{profile?.phone || "Not provided"}</div>
+            <div className="field-label">{t("settings.contactPhone")}</div>
+            <div className="profile-value">{profile?.phone || t("settings.notProvided")}</div>
           </div>
           <div>
-            <div className="field-label">Cart QR code</div>
-            <div className="profile-value">{profile?.cart_qr_code || "Not assigned"}</div>
+            <div className="field-label">{t("settings.cartQrCode")}</div>
+            <div className="profile-value">{profile?.cart_qr_code || t("settings.notAssigned")}</div>
           </div>
           <div>
-            <div className="field-label">Live GPS coordinates</div>
+            <div className="field-label">{t("settings.liveGps")}</div>
             <div className="profile-value">
               {profile?.location_lat != null && profile?.location_lng != null
                 ? `${profile.location_lat}, ${profile.location_lng}`
-                : "Not set"}
+                : t("settings.notSet")}
             </div>
           </div>
         </div>
 
         <div className="button-row">
           <button className="primary" type="submit" disabled={saving}>
-            {saving ? "Saving settings…" : "Save settings"}
+            {saving ? t("settings.savingSettings") : t("settings.saveSettings")}
           </button>
           <button
             className="ghost"
@@ -198,7 +255,7 @@ export default function VendorSettings({ vendorId, profile }) {
             onClick={handleUpdateGps}
             disabled={locating}
           >
-            {locating ? "Updating GPS…" : "Update stall GPS from current location"}
+            {locating ? t("settings.updatingGps") : t("settings.updateGps")}
           </button>
         </div>
       </form>
@@ -208,11 +265,73 @@ export default function VendorSettings({ vendorId, profile }) {
       <section>
         <div className="section-header">
           <div>
-            <h3>Storefront QR code</h3>
-            <span className="small-note">Print and stick this on your cart so customers jump straight to your produce list.</span>
+            <h3>{t("settings.paymentQrHeading")}</h3>
+            <span className="small-note">{t("settings.paymentQrHint")}</span>
+          </div>
+        </div>
+
+        <div className="button-row" style={{ marginBottom: "12px" }}>
+          <label className="primary" style={{ cursor: savingQr ? "not-allowed" : "pointer" }}>
+            {savingQr ? t("gallery.uploading") : `📷 ${t("common.camera")}`}
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handlePaymentQrUpload}
+              disabled={savingQr}
+              style={{ display: "none" }}
+            />
+          </label>
+          <label className="ghost camera-trigger" style={{ cursor: savingQr ? "not-allowed" : "pointer" }}>
+            🖼️ {t("common.gallery")}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handlePaymentQrUpload}
+              disabled={savingQr}
+              style={{ display: "none" }}
+            />
+          </label>
+          {profile?.payment_qr_url && (
+            <button className="ghost" type="button" onClick={handleRemovePaymentQr} disabled={savingQr}>
+              {t("settings.removePaymentQr")}
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handlePaymentQrUrlSave} className="gallery-form">
+          <input
+            type="url"
+            aria-label={t("settings.paymentQrHeading")}
+            placeholder={t("settings.paymentQrUrlPlaceholder")}
+            value={qrUrlInput}
+            onChange={(event) => setQrUrlInput(event.target.value)}
+            required
+          />
+          <button className="ghost" type="submit" disabled={savingQr}>{t("settings.savePaymentQrUrl")}</button>
+        </form>
+
+        {profile?.payment_qr_url && (
+          <div className="qr-box">
+            <img
+              src={api.resolveAssetUrl(profile.payment_qr_url)}
+              alt={t("settings.paymentQrHeading")}
+              className="payment-qr-img"
+            />
+          </div>
+        )}
+      </section>
+
+      <hr className="divider" />
+
+      <section>
+        <div className="section-header">
+          <div>
+            <h3>{t("settings.storefrontQrHeading")}</h3>
+            <span className="small-note">{t("settings.storefrontQrSub")}</span>
           </div>
           <button className="ghost" type="button" onClick={handleCopyLink}>
-            Copy storefront link
+            {t("settings.copyLink")}
           </button>
         </div>
         <div className="qr-box">

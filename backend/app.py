@@ -20,15 +20,20 @@ import jwt
 
 from models import (
     db, User, Vendor, Buyer, Product, DailyStock, DemandRequest,
-    Transaction, Order, OrderItem, VendorProduct, VendorPhoto, KnowledgeChunk,
+    Transaction, Order, OrderItem, VendorProduct, VendorPhoto, KnowledgeChunk, DeviceToken,
 )
 from anomaly_detector import backtest_forecaster, detect_vendor_anomalies
+from chat_parser import parse_customer_order_message, parse_vendor_catalog_message
 from demand_prediction import build_procurement_list
 from eval_harness import run_evaluation_suite
+from fcm_push import is_fcm_configured, send_push_to_tokens
 from langgraph_agent import resume_copilot, run_copilot
 from product_matcher import ProductMatcher
+from product_translator import translate_product_metadata
 from qr_svg import render_qr_svg
-from storage import delete_photo_file, get_photo_bytes, save_photo_bytes
+from storage import delete_photo_file, get_photo_bytes, get_storage_status, save_photo_bytes
+from vision_scanner import is_vision_enabled, scan_produce_or_bill_image
+from voice_transcribe import is_groq_whisper_enabled, transcribe_audio_bytes
 import mongo_store
 import turso_dbapi
 
@@ -279,6 +284,7 @@ def _sync_sql_user_mirror(user_doc: dict, profile_doc: dict | None = None) -> Us
             vendor.opening_hours = profile_doc.get("opening_hours", "09:00-21:00")
             vendor.category = profile_doc.get("category", "vegetable")
             vendor.upi_id = profile_doc.get("upi_id")
+            vendor.payment_qr_url = profile_doc.get("payment_qr_url")
         else:
             buyer = db.session.get(Buyer, pid)
             if buyer is None:
@@ -410,6 +416,24 @@ def get_bearer_token() -> str | None:
     if auth_header.startswith("Bearer "):
         return auth_header.split(" ", 1)[1].strip()
     return None
+
+
+def _notify_user_push(user_id: int | None, title: str, body: str, data: dict | None = None) -> None:
+    """Send an FCM push notification to a user's registered devices when configured."""
+    if not user_id or not is_fcm_configured():
+        return
+    try:
+        rows = DeviceToken.query.filter_by(user_id=user_id).all()
+        tokens = [r.token for r in rows if r.token]
+        if not tokens:
+            return
+        res = send_push_to_tokens(tokens, title, body, data=data)
+        stale = res.get("unregistered_tokens") or []
+        if stale:
+            DeviceToken.query.filter(DeviceToken.token.in_(stale)).delete(synchronize_session=False)
+            db.session.commit()
+    except Exception as exc:
+        app.logger.debug("FCM notification skipped: %s", exc)
 
 
 def decode_jwt(token: str) -> dict | None:
@@ -701,6 +725,93 @@ def list_products():
     return jsonify([p.to_dict() for p in products])
 
 
+def _get_or_create_product(
+    raw_name: str,
+    *,
+    unit: str | None = None,
+    category: str | None = None,
+    name_ta: str | None = None,
+    name_hi: str | None = None,
+    common_spellings: str | None = None,
+) -> tuple[Product, bool]:
+    """Resolve a raw name (English, Tanglish like 'thakkali', Hinglish, Tamil, or Hindi)
+    and return (Product, created_now)."""
+    resolved = translate_product_metadata(
+        raw_name,
+        name_ta=name_ta,
+        name_hi=name_hi,
+        common_spellings=common_spellings,
+        unit=unit,
+    )
+    canonical = resolved["name"]
+
+    # Check both canonical name and raw typed name (case-insensitive)
+    existing = Product.query.filter(db.func.lower(Product.name) == canonical.lower()).first()
+    if existing is None and raw_name.strip().lower() != canonical.lower():
+        existing = Product.query.filter(db.func.lower(Product.name) == raw_name.strip().lower()).first()
+    if existing is None:
+        # Also match against common_spellings of existing DB products
+        raw_low = raw_name.strip().lower()
+        for prod in Product.query.all():
+            aliases = {a.strip().lower() for a in (prod.common_spellings or "").split(",") if a.strip()}
+            if raw_low in aliases or canonical.lower() in aliases:
+                existing = prod
+                break
+
+    if existing is not None:
+        if not existing.name_ta and resolved["name_ta"]:
+            existing.name_ta = resolved["name_ta"]
+        if not existing.name_hi and resolved["name_hi"]:
+            existing.name_hi = resolved["name_hi"]
+        merged_aliases = [
+            a.strip() for a in (existing.common_spellings or "").split(",") if a.strip()
+        ]
+        seen = {a.lower() for a in merged_aliases}
+        for candidate in resolved["common_spellings"].split(","):
+            cand = candidate.strip()
+            if cand and cand.lower() not in seen:
+                merged_aliases.append(cand)
+                seen.add(cand.lower())
+        existing.common_spellings = ",".join(merged_aliases)[:200] or None
+        return existing, False
+
+    product = Product(
+        name=canonical,
+        name_ta=resolved["name_ta"] or None,
+        name_hi=resolved["name_hi"] or None,
+        common_spellings=resolved["common_spellings"] or None,
+        unit=(unit or resolved.get("unit") or "kg").strip().lower()[:10] or "kg",
+        category=(category or resolved.get("category") or "vegetable").strip()[:40] or "vegetable",
+    )
+    db.session.add(product)
+    db.session.flush()
+    return product, True
+
+
+@app.post("/api/products")
+@require_auth
+@require_role("vendor")
+def create_product():
+    """Create or resolve a product in the shared catalog (handles Tanglish/Hinglish & auto-translates)."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    raw_name = str(data.get("name") or "").strip()
+    if not raw_name:
+        return jsonify({"error": "name is required"}), 400
+
+    product, created = _get_or_create_product(
+        raw_name,
+        unit=data.get("unit"),
+        category=data.get("category"),
+        name_ta=data.get("name_ta"),
+        name_hi=data.get("name_hi"),
+        common_spellings=data.get("common_spellings"),
+    )
+    db.session.commit()
+    return jsonify(product.to_dict()), (201 if created else 200)
+
+
 # ---------- Vendors ----------
 
 @app.get("/api/vendors/<int:vendor_id>")
@@ -786,6 +897,11 @@ def update_vendor(vendor_id):
         if upi_id and "@" not in upi_id:
             return jsonify({"error": "upi_id must be a valid UPI ID like name@bank"}), 400
         vendor.upi_id = upi_id or None
+    if "payment_qr_url" in data:
+        qr_val = str(data.get("payment_qr_url") or "").strip()
+        if qr_val and not (qr_val.startswith("http://") or qr_val.startswith("https://") or qr_val.startswith("/api/uploads/")):
+            return jsonify({"error": "invalid_image_url", "message": "Provide an HTTP or HTTPS image URL"}), 400
+        vendor.payment_qr_url = qr_val[:500] or None
     if "location_lat" in data and data["location_lat"] is not None:
         try:
             lat = float(data["location_lat"])
@@ -812,6 +928,7 @@ def update_vendor(vendor_id):
             "opening_hours": vendor.opening_hours,
             "category": vendor.category,
             "upi_id": vendor.upi_id,
+            "payment_qr_url": vendor.payment_qr_url,
             "location_lat": vendor.location_lat,
             "location_lng": vendor.location_lng,
         }
@@ -846,6 +963,7 @@ def list_vendors():
             "available": bool(v["available"]),
             "is_mobile": bool(v["is_mobile"]),
             "upi_id": v["upi_id"],
+            "payment_qr_url": v.get("payment_qr_url"),
         }
         for v in vendor_dicts
     ])
@@ -1246,6 +1364,14 @@ def submit_demand_request():
     )
     db.session.add(req_entry)
     db.session.commit()
+    vendor = db.session.get(Vendor, vendor_id)
+    if vendor and vendor.user_id:
+        _notify_user_push(
+            vendor.user_id,
+            "New pre-order request",
+            f"{g.current_user.name} requested produce for {requested_for_date.isoformat()}",
+            data={"type": "demand", "vendor_id": vendor_id},
+        )
     return jsonify(req_entry.to_dict()), 201
 
 
@@ -1328,29 +1454,68 @@ def get_vendor_catalog(vendor_id):
     return jsonify([i.to_dict() for i in items])
 
 
+def _save_uploaded_image_file(uploaded, prefix: str):
+    """Validate and persist a multipart image upload, returning ((url, local_name), None) or (None, err_resp)."""
+    if not uploaded or not uploaded.filename:
+        return None, (jsonify({"error": "file is required"}), 400)
+    orig_name = secure_filename(uploaded.filename)
+    ext = os.path.splitext(orig_name)[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        return None, (jsonify({"error": "unsupported_image_type", "message": "Use JPG, PNG, or WEBP images"}), 400)
+    content = uploaded.read()
+    if len(content) == 0:
+        return None, (jsonify({"error": "empty_file"}), 400)
+    if len(content) > MAX_UPLOAD_BYTES:
+        return None, (jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400)
+    stored_name = f"{prefix}_{uuid4().hex[:12]}{ext}"
+    saved = save_photo_bytes(
+        content,
+        stored_name,
+        app.config["UPLOAD_FOLDER"],
+        content_type=uploaded.mimetype or "image/jpeg",
+    )
+    return saved, None
+
+
 @app.post("/api/vendors/<int:vendor_id>/catalog")
 @require_auth
 @require_role("vendor")
 def upsert_vendor_product(vendor_id):
-    """Create or update a vendor's product listing.
-    ---
-    tags:
-      - Catalog
-    responses:
-      201:
-        description: Saved vendor product listing
-      400:
-        description: Validation error
-    """
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data, dict):
-        return jsonify({"error": "JSON body is required"}), 400
+    """Create or update a vendor's product listing (JSON or multipart with image)."""
     if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
         return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
-    if "product_id" not in data or data.get("price") is None:
+
+    is_multipart = "file" in request.files or bool(request.form)
+    if is_multipart:
+        data = dict(request.form)
+    else:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "JSON body is required"}), 400
+
+    # Support optional inline product creation when product_name is provided without product_id
+    raw_product_id = data.get("product_id")
+    raw_product_name = str(data.get("product_name") or "").strip()
+    if (raw_product_id is None or raw_product_id == "") and raw_product_name:
+        resolved_prod, _created = _get_or_create_product(
+            raw_product_name,
+            unit=data.get("unit"),
+            name_ta=data.get("name_ta"),
+            name_hi=data.get("name_hi"),
+        )
+        product_id = resolved_prod.id
+    else:
+        if raw_product_id is None or raw_product_id == "" or data.get("price") is None or data.get("price") == "":
+            return jsonify({"error": "product_id and price are required"}), 400
+        try:
+            product_id = parse_int(raw_product_id, "product_id")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    if data.get("price") is None or data.get("price") == "":
         return jsonify({"error": "product_id and price are required"}), 400
+
     try:
-        product_id = parse_int(data["product_id"], "product_id")
         price = parse_non_negative_number(data["price"], "price")
         stock = (
             parse_non_negative_number(data["stock"], "stock")
@@ -1363,6 +1528,18 @@ def upsert_vendor_product(vendor_id):
     if not db.session.get(Product, product_id):
         return jsonify({"error": "product_not_found", "message": "Product does not exist"}), 400
 
+    uploaded_image_url = None
+    if "file" in request.files and request.files["file"] and request.files["file"].filename:
+        saved, err = _save_uploaded_image_file(request.files["file"], f"vendor_{vendor_id}_prod_{product_id}")
+        if err:
+            return err
+        uploaded_image_url, _local_name = saved
+    elif "image_url" in data:
+        raw_img = str(data.get("image_url") or "").strip()
+        if raw_img and not (raw_img.startswith("http://") or raw_img.startswith("https://") or raw_img.startswith("/api/uploads/")):
+            return jsonify({"error": "invalid_image_url", "message": "Provide an HTTP or HTTPS image URL"}), 400
+        uploaded_image_url = raw_img[:500] or None
+
     vp = VendorProduct.query.filter_by(
         vendor_id=vendor_id, product_id=product_id).first()
     if not vp:
@@ -1372,11 +1549,475 @@ def upsert_vendor_product(vendor_id):
     else:
         vp.price = price
     if "available" in data:
-        vp.available = bool(data.get("available"))
+        raw_avail = data.get("available")
+        if isinstance(raw_avail, str):
+            vp.available = raw_avail.strip().lower() in {"1", "true", "yes", "on"}
+        else:
+            vp.available = bool(raw_avail)
     if stock is not None:
         vp.stock = stock
+    if "file" in request.files and request.files["file"] and request.files["file"].filename:
+        vp.image_url = uploaded_image_url
+    elif "image_url" in data:
+        vp.image_url = uploaded_image_url
     db.session.commit()
     return jsonify(vp.to_dict()), 201
+
+
+@app.post("/api/voice/transcribe")
+@require_auth
+def transcribe_voice():
+    """Transcribe recorded market voice audio via Groq Whisper (English, Tamil, Hindi, Tanglish)."""
+    if not is_groq_whisper_enabled():
+        return jsonify({"error": "voice_unavailable", "message": "GROQ_API_KEY is not configured"}), 503
+
+    uploaded = request.files.get("audio") or request.files.get("file")
+    if not uploaded or not uploaded.filename:
+        return jsonify({"error": "audio file is required"}), 400
+
+    audio_bytes = uploaded.read()
+    if not audio_bytes:
+        return jsonify({"error": "empty_file"}), 400
+    if len(audio_bytes) > 10 * 1024 * 1024:
+        return jsonify({"error": "file_too_large", "message": "Audio must be 10 MB or smaller"}), 400
+
+    lang = (request.form.get("lang") or "").strip().lower() or None
+    try:
+        result = transcribe_audio_bytes(
+            audio_bytes,
+            filename=secure_filename(uploaded.filename) or "voice.webm",
+            content_type=uploaded.mimetype or "audio/webm",
+            lang=lang,
+        )
+    except Exception as exc:
+        app.logger.warning("Groq Whisper transcription failed: %s", exc)
+        return jsonify({"error": "transcription_failed", "message": str(exc)}), 502
+    return jsonify(result)
+
+
+@app.post("/api/vendors/<int:vendor_id>/chat-catalog")
+@require_auth
+@require_role("vendor")
+def vendor_chat_catalog(vendor_id):
+    """Parse natural chat/voice produce text (English, Tanglish, Tamil, Hindi) into catalog listings."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+
+    apply_changes = bool(data.get("apply"))
+    raw_items = data.get("items")
+    message = str(data.get("message") or "").strip()
+    ai_reply = None
+    engine = "deterministic"
+
+    if isinstance(raw_items, list) and apply_changes:
+        parsed_items = [it for it in raw_items if isinstance(it, dict) and (it.get("name") or it.get("product_id"))]
+    else:
+        if not message:
+            return jsonify({"error": "message is required"}), 400
+        all_products = [p.to_dict() for p in Product.query.all()]
+        vendor_catalog = [vp.to_dict() for vp in VendorProduct.query.filter_by(vendor_id=vendor_id).all()]
+        parsed_items, ai_reply, engine = parse_vendor_catalog_message(message, all_products, vendor_catalog)
+
+    if not parsed_items:
+        return jsonify({
+            "reply": "I couldn't recognize any produce items. Try e.g. 'thakkali 40 rs 20kg, vendakkai 50 rs 10kg'.",
+            "items": [],
+            "applied_count": 0,
+            "engine": engine,
+        })
+
+    if not apply_changes:
+        summary = ", ".join(
+            (f"[{it.get('action', 'upsert')}] " if it.get("action") in {"pause", "resume"} else "")
+            + f"{it['name']}"
+            + (f" ({it['name_ta']})" if it.get("name_ta") else "")
+            + (f" ₹{it['price']}" if it.get("price") is not None else "")
+            + (f" · {it['stock']} {it.get('unit', 'kg')}" if it.get("stock") is not None else "")
+            for it in parsed_items
+        )
+        return jsonify({
+            "reply": ai_reply or f"Understood {len(parsed_items)} item(s): {summary}. Review and add to your catalog.",
+            "items": parsed_items,
+            "applied_count": 0,
+            "engine": engine,
+        })
+
+    saved_listings = []
+    for it in parsed_items:
+        action = str(it.get("action") or "upsert").lower()
+        pid = it.get("product_id")
+        if pid is not None:
+            product = db.session.get(Product, int(pid))
+            if product is None:
+                product, _ = _get_or_create_product(
+                    str(it.get("name") or it.get("raw_name") or ""),
+                    unit=it.get("unit"),
+                    name_ta=it.get("name_ta"),
+                    name_hi=it.get("name_hi"),
+                    common_spellings=it.get("common_spellings"),
+                )
+        else:
+            product, _ = _get_or_create_product(
+                str(it.get("name") or it.get("raw_name") or ""),
+                unit=it.get("unit"),
+                name_ta=it.get("name_ta"),
+                name_hi=it.get("name_hi"),
+                common_spellings=it.get("common_spellings"),
+            )
+
+        vp = VendorProduct.query.filter_by(vendor_id=vendor_id, product_id=product.id).first()
+        if action == "pause":
+            if vp is not None:
+                vp.available = False
+                db.session.flush()
+                saved_listings.append(vp.to_dict())
+            continue
+        if action == "resume":
+            if vp is not None:
+                vp.available = True
+                db.session.flush()
+                saved_listings.append(vp.to_dict())
+            continue
+
+        try:
+            price = parse_non_negative_number(it.get("price") if it.get("price") is not None else (vp.price if vp else 0), "price")
+            stock = (
+                parse_non_negative_number(it["stock"], "stock")
+                if it.get("stock") is not None and it.get("stock") != ""
+                else None
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        if not vp:
+            vp = VendorProduct(vendor_id=vendor_id, product_id=product.id, price=price, available=True)
+            db.session.add(vp)
+        else:
+            vp.price = price
+            vp.available = True
+        if stock is not None:
+            vp.stock = stock
+        db.session.flush()
+        saved_listings.append(vp.to_dict())
+
+    db.session.commit()
+    return jsonify({
+        "reply": f"Updated {len(saved_listings)} product(s) in your catalog.",
+        "items": saved_listings,
+        "applied_count": len(saved_listings),
+        "engine": engine,
+    }), 201
+
+
+@app.post("/api/vendors/<int:vendor_id>/vision-scan")
+@require_auth
+@require_role("vendor")
+def vendor_vision_scan(vendor_id):
+    """Scan a snapped vegetable photo or mandi wholesale bill with Gemini Vision."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    if not is_vision_enabled():
+        return jsonify({
+            "error": "vision_unavailable",
+            "message": "Set GEMINI_API_KEY to enable AI camera & mandi bill scanning.",
+        }), 503
+
+    mode = "auto"
+    save_photo = True
+    image_bytes = b""
+    mime_type = "image/jpeg"
+    scanned_image_url = None
+
+    if "file" in request.files and request.files["file"] and request.files["file"].filename:
+        uploaded = request.files["file"]
+        mode = (request.form.get("mode") or "auto").strip().lower()
+        save_photo = str(request.form.get("save_photo", "true")).strip().lower() not in {"0", "false", "no"}
+        orig_name = secure_filename(uploaded.filename)
+        ext = os.path.splitext(orig_name)[1].lower()
+        if ext not in ALLOWED_IMAGE_EXTENSIONS:
+            return jsonify({"error": "unsupported_image_type", "message": "Use JPG, PNG, or WEBP images"}), 400
+        image_bytes = uploaded.read()
+        if not image_bytes:
+            return jsonify({"error": "empty_file"}), 400
+        if len(image_bytes) > MAX_UPLOAD_BYTES:
+            return jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400
+        mime_type = uploaded.mimetype or "image/jpeg"
+        if save_photo:
+            stored_name = f"vision_{vendor_id}_{uuid4().hex[:12]}{ext}"
+            scanned_image_url, _local_name = save_photo_bytes(
+                image_bytes,
+                stored_name,
+                app.config["UPLOAD_FOLDER"],
+                content_type=mime_type,
+            )
+    else:
+        import base64
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or not data.get("image_base64"):
+            return jsonify({"error": "file or image_base64 is required"}), 400
+        mode = str(data.get("mode") or "auto").strip().lower()
+        mime_type = str(data.get("mime_type") or "image/jpeg").strip()
+        try:
+            b64_payload = str(data["image_base64"]).split(",")[-1]
+            image_bytes = base64.b64decode(b64_payload, validate=True)
+        except Exception:
+            return jsonify({"error": "invalid_base64"}), 400
+        if len(image_bytes) > MAX_UPLOAD_BYTES:
+            return jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400
+
+    all_products = [p.to_dict() for p in Product.query.all()]
+    vendor_catalog = [vp.to_dict() for vp in VendorProduct.query.filter_by(vendor_id=vendor_id).all()]
+    try:
+        scanned = scan_produce_or_bill_image(
+            image_bytes,
+            mime_type=mime_type,
+            mode=mode,
+            existing_products=all_products,
+            vendor_catalog=vendor_catalog,
+        )
+    except RuntimeError as exc:
+        if str(exc) == "vision_unavailable":
+            return jsonify({"error": "vision_unavailable", "message": "Set GEMINI_API_KEY to enable AI scanning."}), 503
+        return jsonify({"error": "vision_scan_failed", "message": str(exc)}), 502
+    except Exception as exc:
+        app.logger.warning("Gemini Vision scan failed: %s", exc)
+        return jsonify({"error": "vision_scan_failed", "message": str(exc)}), 502
+
+    scanned["scanned_image_url"] = scanned_image_url
+    scanned["storage"] = get_storage_status()
+    return jsonify(scanned)
+
+
+@app.post("/api/vendors/<int:vendor_id>/vision-apply")
+@require_auth
+@require_role("vendor")
+def vendor_vision_apply(vendor_id):
+    """Apply confirmed Gemini Vision items into VendorProduct catalog and/or DailyStock."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+
+    target = str(data.get("target") or "catalog").strip().lower()
+    if target not in {"catalog", "stock", "both"}:
+        return jsonify({"error": "invalid_target", "message": "target must be catalog, stock, or both"}), 400
+
+    raw_items = data.get("items")
+    if not isinstance(raw_items, list) or len(raw_items) == 0:
+        return jsonify({"error": "items must be a non-empty list"}), 400
+
+    try:
+        stock_date = parse_date(data.get("stock_date")) if data.get("stock_date") else vendor_local_date(g.current_user.vendor_profile)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    scanned_image_url = str(data.get("scanned_image_url") or "").strip()
+    if scanned_image_url and not (
+        scanned_image_url.startswith("http://")
+        or scanned_image_url.startswith("https://")
+        or scanned_image_url.startswith("/api/uploads/")
+    ):
+        scanned_image_url = ""
+
+    saved_catalog = []
+    saved_stock = []
+    for it in raw_items:
+        if not isinstance(it, dict):
+            continue
+        raw_name = str(it.get("name") or it.get("raw_name") or "").strip()
+        pid = it.get("product_id")
+        if not raw_name and pid is None:
+            continue
+
+        if pid is not None:
+            product = db.session.get(Product, int(pid))
+            if product is None and raw_name:
+                product, _ = _get_or_create_product(
+                    raw_name,
+                    unit=it.get("unit"),
+                    name_ta=it.get("name_ta"),
+                    name_hi=it.get("name_hi"),
+                    common_spellings=it.get("common_spellings"),
+                )
+        else:
+            product, _ = _get_or_create_product(
+                raw_name,
+                unit=it.get("unit"),
+                name_ta=it.get("name_ta"),
+                name_hi=it.get("name_hi"),
+                common_spellings=it.get("common_spellings"),
+            )
+        if product is None:
+            continue
+
+        try:
+            qty_raw = it.get("stock") if it.get("stock") is not None else it.get("quantity")
+            qty_val = parse_non_negative_number(qty_raw, "quantity") if qty_raw not in (None, "") else 0.0
+            price_val = parse_non_negative_number(it.get("price") if it.get("price") is not None else 0.0, "price")
+            cost_val = parse_non_negative_number(it.get("unit_cost") if it.get("unit_cost") is not None else 0.0, "unit_cost")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        item_img = str(it.get("image_url") or scanned_image_url or "").strip()
+        if item_img and not (
+            item_img.startswith("http://")
+            or item_img.startswith("https://")
+            or item_img.startswith("/api/uploads/")
+        ):
+            item_img = ""
+
+        if target in {"catalog", "both"}:
+            vp = VendorProduct.query.filter_by(vendor_id=vendor_id, product_id=product.id).first()
+            if not vp:
+                vp = VendorProduct(
+                    vendor_id=vendor_id,
+                    product_id=product.id,
+                    price=price_val,
+                    stock=qty_val,
+                    available=True,
+                    image_url=item_img or None,
+                )
+                db.session.add(vp)
+            else:
+                if price_val > 0 or vp.price == 0:
+                    vp.price = price_val
+                if qty_val > 0:
+                    vp.stock = round(float(vp.stock or 0) + qty_val, 2)
+                vp.available = True
+                if item_img and not vp.image_url:
+                    vp.image_url = item_img
+            db.session.flush()
+            saved_catalog.append(vp.to_dict())
+
+        if target in {"stock", "both"}:
+            entry = DailyStock.query.filter_by(
+                vendor_id=vendor_id,
+                product_id=product.id,
+                stock_date=stock_date,
+            ).first()
+            if not entry:
+                entry = DailyStock(
+                    vendor_id=vendor_id,
+                    product_id=product.id,
+                    stock_date=stock_date,
+                    purchased_qty=qty_val,
+                    unit_cost=cost_val,
+                    sold_qty=0,
+                    unit_price=price_val,
+                )
+                db.session.add(entry)
+            else:
+                entry.purchased_qty = round(float(entry.purchased_qty or 0) + qty_val, 2)
+                if cost_val > 0:
+                    entry.unit_cost = cost_val
+                if price_val > 0:
+                    entry.unit_price = price_val
+            if target == "stock":
+                vp = VendorProduct.query.filter_by(vendor_id=vendor_id, product_id=product.id).first()
+                if vp and qty_val > 0:
+                    vp.stock = round(float(vp.stock or 0) + qty_val, 2)
+            db.session.flush()
+            saved_stock.append(entry.to_dict())
+
+    db.session.commit()
+    return jsonify({
+        "target": target,
+        "applied_count": max(len(saved_catalog), len(saved_stock)),
+        "catalog_items": saved_catalog,
+        "stock_entries": saved_stock,
+        "stock_date": stock_date.isoformat(),
+    }), 201
+
+
+@app.post("/api/customer/chat-order")
+@require_auth
+@require_role("customer")
+def customer_chat_order():
+    """Parse customer natural chat/voice shopping text against a vendor's live catalog."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    message = str(data.get("message") or "").strip()
+    if not message:
+        return jsonify({"error": "message is required"}), 400
+
+    vendor_id = data.get("vendor_id")
+    if vendor_id is not None and vendor_id != "":
+        try:
+            vendor_id = parse_int(vendor_id, "vendor_id")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        if not db.session.get(Vendor, vendor_id):
+            return jsonify({"error": "vendor_not_found"}), 404
+        vendor_catalog = [vp.to_dict() for vp in VendorProduct.query.filter_by(vendor_id=vendor_id).all()]
+    else:
+        vendor_catalog = []
+
+    all_products = [p.to_dict() for p in Product.query.all()]
+    parsed = parse_customer_order_message(message, vendor_catalog, all_products)
+
+    if parsed["intent"] == "cancel_last_order" and g.current_user.buyer_profile is not None:
+        recent = (
+            Order.query.filter(
+                Order.buyer_id == g.current_user.buyer_profile.id,
+                Order.status.in_(["pending", "accepted"]),
+            )
+            .order_by(Order.created_at.desc(), Order.id.desc())
+            .first()
+        )
+        if recent is not None:
+            recent.status = "cancelled"
+            db.session.commit()
+            return jsonify({
+                "intent": "cancel_last_order",
+                "reply": f"Cancelled your recent order #{recent.id}.",
+                "cancelled_order_id": recent.id,
+                "matched_items": [],
+                "unmatched_items": [],
+                "engine": parsed.get("engine", "deterministic"),
+            })
+        return jsonify({
+            "intent": "cancel_last_order",
+            "reply": "You have no pending or accepted orders to cancel.",
+            "matched_items": [],
+            "unmatched_items": [],
+            "engine": parsed.get("engine", "deterministic"),
+        })
+
+    matched = parsed["matched_items"]
+    unmatched = parsed["unmatched_items"]
+    avail_count = sum(1 for m in matched if m["available_now"] and m.get("action") != "remove")
+    remove_count = sum(1 for m in matched if m.get("action") == "remove")
+    preorder_count = sum(1 for m in matched if not m["available_now"] and m["product_id"] is not None and m.get("action") != "remove")
+
+    if parsed.get("reply"):
+        reply = parsed["reply"]
+    elif not matched:
+        reply = "I couldn't match any items from your message. Try e.g. 'thakkali 2kg, vendakkai 1kg, kothamalli 1 bunch'."
+    else:
+        parts = []
+        if avail_count:
+            parts.append(f"{avail_count} item(s) ready for your cart")
+        if remove_count:
+            parts.append(f"{remove_count} item(s) to remove from cart")
+        if preorder_count:
+            parts.append(f"{preorder_count} item(s) ready for tomorrow's pre-order")
+        if unmatched:
+            parts.append(f"{len(unmatched)} unrecognized")
+        reply = "Found " + ", ".join(parts) + "."
+
+    return jsonify({
+        "intent": parsed["intent"],
+        "reply": reply,
+        "matched_items": matched,
+        "unmatched_items": unmatched,
+        "engine": parsed.get("engine", "deterministic"),
+    })
 
 
 # ---------- Orders ----------
@@ -1460,6 +2101,14 @@ def create_order():
         db.session.add(oitem)
 
     db.session.commit()
+    vendor = db.session.get(Vendor, vendor_id)
+    if vendor and vendor.user_id:
+        _notify_user_push(
+            vendor.user_id,
+            f"New order #{order.id}",
+            f"{g.current_user.name} ordered {len(order_items)} item(s) · ₹{round(total, 2):.2f}",
+            data={"type": "order", "order_id": order.id, "vendor_id": vendor_id},
+        )
     return jsonify(order.to_dict()), 201
 
 
@@ -1585,6 +2234,22 @@ def update_order_status(order_id):
         return jsonify({"error": "authorization_required"}), 401
 
     db.session.commit()
+    if user and user.role == "vendor" and order.buyer and order.buyer.user_id:
+        _notify_user_push(
+            order.buyer.user_id,
+            f"Order #{order.id} {order.status}",
+            f"Your order status is now {order.status}.",
+            data={"type": "order_status", "order_id": order.id, "status": order.status},
+        )
+    elif user and user.role == "customer":
+        vendor = db.session.get(Vendor, order.vendor_id)
+        if vendor and vendor.user_id:
+            _notify_user_push(
+                vendor.user_id,
+                f"Order #{order.id} cancelled",
+                f"{g.current_user.name} cancelled their order.",
+                data={"type": "order_status", "order_id": order.id, "status": "cancelled"},
+            )
     return jsonify(order.to_dict())
 
 
@@ -1774,26 +2439,10 @@ def add_vendor_photo(vendor_id):
         return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
 
     if "file" in request.files:
-        uploaded = request.files["file"]
-        if not uploaded or not uploaded.filename:
-            return jsonify({"error": "file is required"}), 400
-        orig_name = secure_filename(uploaded.filename)
-        ext = os.path.splitext(orig_name)[1].lower()
-        if ext not in ALLOWED_IMAGE_EXTENSIONS:
-            return jsonify({"error": "unsupported_image_type", "message": "Use JPG, PNG, or WEBP images"}), 400
-        content = uploaded.read()
-        if len(content) == 0:
-            return jsonify({"error": "empty_file"}), 400
-        if len(content) > MAX_UPLOAD_BYTES:
-            return jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400
-
-        stored_name = f"vendor_{vendor_id}_{uuid4().hex[:12]}{ext}"
-        url, local_name = save_photo_bytes(
-            content,
-            stored_name,
-            app.config["UPLOAD_FOLDER"],
-            content_type=uploaded.mimetype or "image/jpeg",
-        )
+        saved, err = _save_uploaded_image_file(request.files["file"], f"vendor_{vendor_id}")
+        if err:
+            return err
+        url, local_name = saved
 
         caption = (request.form.get("caption") or "").strip()[:200] or None
         photo = VendorPhoto(
@@ -1817,6 +2466,59 @@ def add_vendor_photo(vendor_id):
     db.session.add(photo)
     db.session.commit()
     return jsonify(photo.to_dict()), 201
+
+
+@app.post("/api/vendors/<int:vendor_id>/payment-qr")
+@require_auth
+@require_role("vendor")
+def upload_vendor_payment_qr(vendor_id):
+    """Upload a vendor's UPI Payment QR image file or set an HTTP/HTTPS QR image URL."""
+    vendor = db.session.get(Vendor, vendor_id)
+    if vendor is None:
+        return jsonify({"error": "vendor_not_found"}), 404
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+
+    if "file" in request.files:
+        saved, err = _save_uploaded_image_file(request.files["file"], f"vendor_{vendor_id}_payqr")
+        if err:
+            return err
+        url, _local_name = saved
+    else:
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "JSON body or multipart file is required"}), 400
+        url = str(data.get("url") or "").strip()
+        if not (url.startswith("http://") or url.startswith("https://")):
+            return jsonify({"error": "invalid_image_url", "message": "Provide an HTTP or HTTPS image URL"}), 400
+        url = url[:500]
+
+    vendor.payment_qr_url = url
+    db.session.commit()
+    if mongo_store.is_enabled():
+        updated_doc = mongo_store.update_vendor(vendor_id, {"payment_qr_url": url})
+        if updated_doc is not None:
+            return jsonify(mongo_store.vendor_doc_to_dict(updated_doc)), 201
+    return jsonify(vendor.to_dict()), 201
+
+
+@app.delete("/api/vendors/<int:vendor_id>/payment-qr")
+@require_auth
+@require_role("vendor")
+def delete_vendor_payment_qr(vendor_id):
+    """Remove a vendor's saved payment QR image."""
+    vendor = db.session.get(Vendor, vendor_id)
+    if vendor is None:
+        return jsonify({"error": "vendor_not_found"}), 404
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    vendor.payment_qr_url = None
+    db.session.commit()
+    if mongo_store.is_enabled():
+        updated_doc = mongo_store.update_vendor(vendor_id, {"payment_qr_url": None})
+        if updated_doc is not None:
+            return jsonify(mongo_store.vendor_doc_to_dict(updated_doc))
+    return jsonify(vendor.to_dict())
 
 
 @app.delete("/api/vendors/<int:vendor_id>/photos/<int:photo_id>")
@@ -1984,6 +2686,77 @@ def match_products():
     return jsonify({"input_text": text, "matches": matched})
 
 
+@app.post("/api/notifications/register")
+@require_auth
+def register_push_token():
+    """Register or refresh an FCM device push token for the signed-in user."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    token = str(data.get("token") or "").strip()
+    if not token:
+        return jsonify({"error": "token is required"}), 400
+    if len(token) > 512:
+        return jsonify({"error": "invalid_token_length"}), 400
+
+    platform = str(data.get("platform") or "android").strip().lower()[:20] or "android"
+    device_name = str(data.get("device_name") or "").strip()[:120] or None
+
+    existing = DeviceToken.query.filter_by(token=token).first()
+    if existing:
+        existing.user_id = g.current_user.id
+        existing.role = g.current_user.role
+        existing.platform = platform
+        existing.device_name = device_name or existing.device_name
+        existing.updated_at = datetime.now(timezone.utc)
+        row = existing
+    else:
+        row = DeviceToken(
+            user_id=g.current_user.id,
+            role=g.current_user.role,
+            token=token,
+            platform=platform,
+            device_name=device_name,
+        )
+        db.session.add(row)
+    db.session.commit()
+    return jsonify({"registered": True, "device": row.to_dict(), "fcm_configured": is_fcm_configured()}), 201
+
+
+@app.delete("/api/notifications/register")
+@require_auth
+def unregister_push_token():
+    """Remove an FCM device token on logout."""
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("token") or "").strip() if isinstance(data, dict) else ""
+    q = DeviceToken.query.filter_by(user_id=g.current_user.id)
+    if token:
+        q = q.filter_by(token=token)
+    removed = q.delete(synchronize_session=False)
+    db.session.commit()
+    return jsonify({"removed": removed})
+
+
+@app.get("/api/notifications/status")
+@require_auth
+def push_notification_status():
+    """Return FCM push notification & Cloudflare R2 storage status for the signed-in user."""
+    count = DeviceToken.query.filter_by(user_id=g.current_user.id).count()
+    return jsonify({
+        "fcm_configured": is_fcm_configured(),
+        "registered_devices": count,
+        "storage": get_storage_status(),
+        "vision_enabled": is_vision_enabled(),
+    })
+
+
+@app.get("/api/storage/status")
+@require_auth
+def storage_status():
+    """Return active photo storage provider details (Cloudflare R2, S3, or local disk)."""
+    return jsonify(get_storage_status())
+
+
 @app.get("/api/health")
 def health():
     """Health check.
@@ -1994,7 +2767,12 @@ def health():
       200:
         description: Service is up
     """
-    return jsonify({"status": "ok"})
+    return jsonify({
+        "status": "ok",
+        "storage": get_storage_status(),
+        "fcm_configured": is_fcm_configured(),
+        "vision_enabled": is_vision_enabled(),
+    })
 
 
 if __name__ == "__main__":

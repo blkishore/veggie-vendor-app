@@ -25,7 +25,7 @@ export default function VendorOverview({
   lastUpdated,
   onRefresh,
 }) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [form, setForm] = useState(emptyForm);
   const [savingStock, setSavingStock] = useState(false);
   const [copyingPrev, setCopyingPrev] = useState(false);
@@ -58,13 +58,13 @@ export default function VendorOverview({
       const result = await flushStockQueue((payload) => api.addStockEntry(payload));
       await refreshQueueCount();
       if (result.synced > 0) {
-        setNotice(`Synced ${result.synced} offline stock ${result.synced === 1 ? "entry" : "entries"}.`);
+        setNotice(t("overview.syncedNotice", { count: result.synced, unit: result.synced === 1 ? "entry" : "entries" }));
         await onRefresh();
       }
     } finally {
       setSyncingOffline(false);
     }
-  }, [onRefresh, refreshQueueCount]);
+  }, [onRefresh, refreshQueueCount, t]);
 
   useEffect(() => {
     refreshQueueCount();
@@ -141,10 +141,14 @@ export default function VendorOverview({
     try {
       const res = await api.copyPreviousStock(vendorId, { target_date: today });
       if (res.copied > 0) {
-        setNotice(`Copied ${res.copied} item(s) from ${res.source_date} into today's list.`);
+        setNotice(t("overview.copiedNotice", { count: res.copied, date: res.source_date }));
         await onRefresh();
       } else {
-        setNotice(res.source_date ? `Today already has all items from ${res.source_date}.` : "No previous day's stock found to copy.");
+        setNotice(
+          res.source_date
+            ? t("overview.alreadyCopied", { date: res.source_date })
+            : t("overview.noPrevStock")
+        );
       }
     } catch (copyError) {
       setError(copyError.message);
@@ -158,7 +162,7 @@ export default function VendorOverview({
     setError(null);
     setNotice(null);
     if (!form.purchased_qty && !form.sold_qty) {
-      setError("Enter a purchased quantity or a sold quantity before saving.");
+      setError(t("overview.qtyRequired"));
       return;
     }
     setSavingStock(true);
@@ -176,19 +180,19 @@ export default function VendorOverview({
         await enqueueStockEntry(payload);
         await refreshQueueCount();
         setForm(emptyForm);
-        setNotice("You're offline — stock entry queued and will sync automatically when connected.");
+        setNotice(t("overview.stockSavedOffline"));
         return;
       }
       await api.addStockEntry(payload);
       setForm(emptyForm);
-      setNotice("Today's stock entry has been saved.");
+      setNotice(t("overview.stockSaved"));
       await onRefresh();
     } catch (saveError) {
       if (saveError instanceof ApiError && !saveError.status) {
         await enqueueStockEntry(payload);
         await refreshQueueCount();
         setForm(emptyForm);
-        setNotice("Connection unavailable — stock entry saved offline and will sync when back online.");
+        setNotice(t("overview.stockFallbackOffline"));
       } else {
         setError(saveError.message);
       }
@@ -197,39 +201,49 @@ export default function VendorOverview({
     }
   }
 
+  const presetQuestions = [
+    t("overview.preset1"),
+    t("overview.preset2"),
+    t("overview.preset3"),
+    t("overview.preset4"),
+    t("overview.preset5"),
+  ];
+
   return (
     <div>
       <section className="card" aria-labelledby="daily-summary-heading">
         <div className="section-header">
           <div>
-            <h3 id="daily-summary-heading">Business overview</h3>
+            <h3 id="daily-summary-heading">{t("overview.heading")}</h3>
             <span className="small-note">
-              {lastUpdated ? `Last refreshed at ${lastUpdated}` : "Today's sales and costs"}
+              {lastUpdated
+                ? t("overview.lastRefreshed", { time: lastUpdated })
+                : t("overview.todaySalesCosts")}
             </span>
           </div>
           <button className="ghost" type="button" onClick={onRefresh} disabled={loading}>
-            Refresh
+            {t("common.refresh")}
           </button>
         </div>
 
         {loading && !summary ? (
           <div className="loading-state" role="status">
             <span className="loading-spinner" aria-hidden="true" />
-            Loading your business summary…
+            {t("overview.loadingSummary")}
           </div>
         ) : summary ? (
           <>
             <div className="grid-3">
               <div className="card stat">
-                <div className="label">Cost</div>
+                <div className="label">{t("overview.cost")}</div>
                 <div className="value">{formatINR(summary.total_cost)}</div>
               </div>
               <div className="card stat">
-                <div className="label">Revenue</div>
+                <div className="label">{t("overview.revenue")}</div>
                 <div className="value">{formatINR(summary.total_revenue)}</div>
               </div>
               <div className={`card stat${summary.total_profit < 0 ? " negative" : " profit"}`}>
-                <div className="label">Profit</div>
+                <div className="label">{t("overview.profit")}</div>
                 <div className="value">{formatINR(summary.total_profit)}</div>
               </div>
             </div>
@@ -239,13 +253,13 @@ export default function VendorOverview({
                 <table>
                   <thead>
                     <tr>
-                      <th>Product</th>
-                      <th>Bought</th>
-                      <th>Sold</th>
-                      <th>Unsold</th>
-                      <th>Cost</th>
-                      <th>Revenue</th>
-                      <th>Profit</th>
+                      <th>{t("overview.colProduct")}</th>
+                      <th>{t("overview.colBought")}</th>
+                      <th>{t("overview.colSold")}</th>
+                      <th>{t("overview.colUnsold")}</th>
+                      <th>{t("overview.colCost")}</th>
+                      <th>{t("overview.colRevenue")}</th>
+                      <th>{t("overview.colProfit")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -266,15 +280,15 @@ export default function VendorOverview({
             )}
           </>
         ) : (
-          <p className="empty-state">Daily figures will appear here once your business data is available.</p>
+          <p className="empty-state">{t("overview.emptySummary")}</p>
         )}
       </section>
 
       <section className="card" aria-labelledby="stock-entry-heading">
         <div className="section-title-row">
           <div>
-            <h3 id="stock-entry-heading">Record today's stock</h3>
-            <p className="helper-text">Add a purchase, a sale, or both. Saving updates today's entry for that product.</p>
+            <h3 id="stock-entry-heading">{t("overview.stockHeading")}</h3>
+            <p className="helper-text">{t("overview.stockHelper")}</p>
           </div>
           <button
             className="ghost"
@@ -282,30 +296,35 @@ export default function VendorOverview({
             onClick={handleCopyPrevious}
             disabled={copyingPrev || loading}
           >
-            {copyingPrev ? "Copying…" : "Copy yesterday's items"}
+            {copyingPrev ? t("overview.copying") : t("overview.copyYesterday")}
           </button>
         </div>
         {error && <div className="status-message error" role="alert">{error}</div>}
         {notice && <div className="status-message success" role="status">{notice}</div>}
         {pendingOfflineCount > 0 && (
           <div className="status-message info" style={{ justifyContent: "space-between", alignItems: "center" }}>
-            <span>{pendingOfflineCount} stock {pendingOfflineCount === 1 ? "entry" : "entries"} waiting to sync.</span>
+            <span>
+              {t("overview.queuedCount", {
+                count: pendingOfflineCount,
+                unit: pendingOfflineCount === 1 ? "entry" : "entries",
+              })}
+            </span>
             <button className="ghost" type="button" onClick={handleSyncOffline} disabled={syncingOffline}>
-              {syncingOffline ? "Syncing…" : "Sync now"}
+              {syncingOffline ? t("overview.syncing") : t("overview.syncNow")}
             </button>
           </div>
         )}
         <form onSubmit={handleSubmitStock} aria-busy={savingStock}>
           <div className="field-row">
             <div className="field">
-              <label htmlFor="stock-product">Product</label>
+              <label htmlFor="stock-product">{t("products.productLabel")}</label>
               <select
                 id="stock-product"
                 value={form.product_id}
                 onChange={(event) => setForm({ ...form, product_id: event.target.value })}
                 required
               >
-                <option value="" disabled>Select a product</option>
+                <option value="" disabled>{t("overview.selectProduct")}</option>
                 {products.map((product) => (
                   <option key={product.id} value={product.id}>
                     {getLocalizedName(product, lang)} ({product.unit})
@@ -314,7 +333,7 @@ export default function VendorOverview({
               </select>
             </div>
             <div className="field">
-              <label htmlFor="stock-purchased">Purchased quantity</label>
+              <label htmlFor="stock-purchased">{t("overview.purchasedQty")}</label>
               <input
                 id="stock-purchased"
                 type="number"
@@ -327,7 +346,7 @@ export default function VendorOverview({
               />
             </div>
             <div className="field">
-              <label htmlFor="stock-cost">Cost per unit (₹)</label>
+              <label htmlFor="stock-cost">{t("overview.costPerUnit")}</label>
               <input
                 id="stock-cost"
                 type="number"
@@ -342,7 +361,7 @@ export default function VendorOverview({
           </div>
           <div className="field-row">
             <div className="field">
-              <label htmlFor="stock-sold">Sold quantity</label>
+              <label htmlFor="stock-sold">{t("overview.soldQty")}</label>
               <input
                 id="stock-sold"
                 type="number"
@@ -355,7 +374,7 @@ export default function VendorOverview({
               />
             </div>
             <div className="field">
-              <label htmlFor="stock-price">Selling price per unit (₹)</label>
+              <label htmlFor="stock-price">{t("overview.sellingPrice")}</label>
               <input
                 id="stock-price"
                 type="number"
@@ -369,7 +388,7 @@ export default function VendorOverview({
             </div>
           </div>
           <button className="primary" type="submit" disabled={savingStock || loading || products.length === 0}>
-            {savingStock ? "Saving entry…" : "Save stock entry"}
+            {savingStock ? t("overview.savingEntry") : t("overview.saveStock")}
           </button>
         </form>
       </section>
@@ -377,17 +396,17 @@ export default function VendorOverview({
       <section className="card" aria-labelledby="procurement-heading">
         <div className="section-title-row">
           <div>
-            <h3 id="procurement-heading">Suggested purchases for tomorrow</h3>
-            <p className="helper-text">A guide combining customer pre-orders with estimated walk-in demand.</p>
+            <h3 id="procurement-heading">{t("overview.procurementHeading")}</h3>
+            <p className="helper-text">{t("overview.procurementHelper")}</p>
           </div>
         </div>
         {loading && procurement.length === 0 ? (
           <div className="loading-state" role="status">
             <span className="loading-spinner" aria-hidden="true" />
-            Preparing your list…
+            {t("overview.preparingList")}
           </div>
         ) : procurement.length === 0 ? (
-          <p className="empty-state">No purchase suggestions yet. Add today's sales or collect customer pre-orders.</p>
+          <p className="empty-state">{t("overview.emptyProcurement")}</p>
         ) : (
           <div className="order-list">
             {procurement.map((row) => (
@@ -395,24 +414,26 @@ export default function VendorOverview({
                 <div>
                   <div className="order-title">{getLocalizedName(row, lang)}</div>
                   <div className="order-meta">
-                    Pre-orders {row.pre_ordered_qty} · Estimated walk-ins {row.predicted_walkin_qty}
+                    {t("overview.preOrders")} {row.pre_ordered_qty} · {t("overview.walkIns")} {row.predicted_walkin_qty}
                     {row.recommended_min != null && row.recommended_max != null
-                      ? ` · Range ${row.recommended_min}–${row.recommended_max} ${row.unit}`
+                      ? ` · ${t("overview.range")} ${row.recommended_min}–${row.recommended_max} ${row.unit}`
                       : ""}
                   </div>
                 </div>
                 <div className="order-actions">
                   {row.model_type && (
                     <span className="status-pill confirmed">
-                      {row.model_type === "ml_ridge" ? "ML forecast" : "Heuristic"}
+                      {row.model_type === "ml_ridge" ? t("overview.mlForecast") : t("overview.heuristic")}
                     </span>
                   )}
                   {row.wastage_risk && row.wastage_risk !== "low" && (
                     <span className={`status-pill${row.wastage_risk === "high" ? " cancelled" : ""}`}>
-                      {row.wastage_risk} spoilage risk
+                      {t("overview.spoilageRisk", { risk: row.wastage_risk })}
                     </span>
                   )}
-                  <div className="qty-tag">Plan for {row.recommended_purchase_qty} {row.unit}</div>
+                  <div className="qty-tag">
+                    {t("overview.planFor", { qty: row.recommended_purchase_qty, unit: row.unit })}
+                  </div>
                 </div>
               </div>
             ))}
@@ -423,19 +444,17 @@ export default function VendorOverview({
       <section className="card" aria-labelledby="assistant-heading">
         <div className="section-title-row">
           <div>
-            <h3 id="assistant-heading">LangGraph Market Copilot (SSE + RAG + Text-to-SQL)</h3>
-            <p className="helper-text">
-              Ask about profits, anomalies, storage tips (Hybrid RAG), analytics queries, or bulk-confirm tomorrow's pre-orders.
-            </p>
+            <h3 id="assistant-heading">{t("overview.assistantHeading")}</h3>
+            <p className="helper-text">{t("overview.assistantHelper")}</p>
           </div>
           <button className="ghost" type="button" onClick={handleRunEval} disabled={loadingEval}>
-            {loadingEval ? "Running eval…" : "Run AI Eval Suite"}
+            {loadingEval ? t("overview.runningEval") : t("overview.runEval")}
           </button>
         </div>
 
         {anomalies.length > 0 && (
           <div className="status-message error" role="alert" style={{ flexDirection: "column", gap: "4px" }}>
-            <strong>Detected Anomalies ({anomalies.length})</strong>
+            <strong>{t("overview.detectedAnomalies", { count: anomalies.length })}</strong>
             {anomalies.slice(0, 2).map((a, idx) => (
               <span key={idx}>{a.message}</span>
             ))}
@@ -443,13 +462,7 @@ export default function VendorOverview({
         )}
 
         <div className="button-row" style={{ marginBottom: "12px" }}>
-          {[
-            "How did today go?",
-            "What had the most wastage this week?",
-            "Show profit by product",
-            "What should I buy tomorrow?",
-            "Confirm pending preorders",
-          ].map((preset) => (
+          {presetQuestions.map((preset) => (
             <button
               key={preset}
               type="button"
@@ -469,13 +482,13 @@ export default function VendorOverview({
           className="gallery-form"
         >
           <input
-            aria-label="Ask market assistant"
-            placeholder="Ask a question about sales, anomalies, storage tips, or analytics…"
+            aria-label={t("overview.assistantHeading")}
+            placeholder={t("overview.askPlaceholder")}
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
           />
           <button className="primary" type="submit" disabled={asking || !question.trim()}>
-            {asking ? "Streaming…" : "Ask"}
+            {asking ? t("overview.streaming") : t("overview.ask")}
           </button>
         </form>
 
@@ -502,7 +515,7 @@ export default function VendorOverview({
                   disabled={resumingHitl}
                   onClick={() => handleResumeHitl(true, false)}
                 >
-                  Approve ({assistantReply.interrupt.count} pre-orders)
+                  {t("overview.approveCount", { count: assistantReply.interrupt.count })}
                 </button>
                 <button
                   type="button"
@@ -510,7 +523,7 @@ export default function VendorOverview({
                   disabled={resumingHitl}
                   onClick={() => handleResumeHitl(true, true)}
                 >
-                  Approve + Token Paid
+                  {t("overview.approveToken")}
                 </button>
                 <button
                   type="button"
@@ -518,7 +531,7 @@ export default function VendorOverview({
                   disabled={resumingHitl}
                   onClick={() => handleResumeHitl(false, false)}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
               </div>
             )}

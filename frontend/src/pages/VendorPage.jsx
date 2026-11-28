@@ -1,8 +1,10 @@
 import { useNavigate, useOutletContext } from "react-router-dom";
 import VendorDashboard from "./VendorDashboard.jsx";
+import { useLanguage } from "../context/LanguageContext.jsx";
 
 export default function VendorPage({ activeTab = "overview" }) {
   const { auth } = useOutletContext() || {};
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const vendor = auth?.profile;
 
@@ -10,11 +12,11 @@ export default function VendorPage({ activeTab = "overview" }) {
     return (
       <main>
         <div className="card">
-          <h2>Business profile unavailable</h2>
-          <p className="helper-text">
-            We couldn't load a business profile for this account. Sign in again or contact support.
-          </p>
-          <button className="primary" type="button" onClick={() => navigate("/")}>Return to home</button>
+          <h2>{t("guard.vendorUnavailable")}</h2>
+          <p className="helper-text">{t("guard.vendorUnavailableDesc")}</p>
+          <button className="primary" type="button" onClick={() => navigate("/")}>
+            {t("common.returnHome")}
+          </button>
         </div>
       </main>
     );

@@ -1,5 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api } from "../api.js";
+import {
+  getLastRegisteredPushToken,
+  registerDevicePushNotifications,
+} from "../utils/pushNotifications.js";
 
 const AuthContext = createContext(null);
 
@@ -7,6 +11,7 @@ export function AuthProvider({ children }) {
   const [auth, setAuth] = useState(null);
   const [checkingSession, setCheckingSession] = useState(api.hasAuthToken());
   const [sessionError, setSessionError] = useState(null);
+  const [pushBanner, setPushBanner] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -37,6 +42,41 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!auth?.user?.id || !api.hasAuthToken()) {
+      return undefined;
+    }
+    let cleanup = () => {};
+    let active = true;
+    registerDevicePushNotifications({
+      onToken: (token, platform) => {
+        if (!active) return;
+        api
+          .registerPushToken({
+            token,
+            platform,
+            device_name: typeof navigator !== "undefined" ? navigator.userAgent?.slice(0, 80) : "android",
+          })
+          .catch(() => {});
+      },
+      onNotification: (notification) => {
+        if (!active) return;
+        const title = notification?.title || "";
+        const body = notification?.body || "";
+        if (title || body) {
+          setPushBanner({ title, body });
+        }
+      },
+    }).then((fn) => {
+      if (active) cleanup = fn;
+      else fn?.();
+    });
+    return () => {
+      active = false;
+      cleanup();
+    };
+  }, [auth?.user?.id]);
+
   const login = useCallback((payload) => {
     if (payload?.token) {
       api.setAuthToken(payload.token);
@@ -46,8 +86,13 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(() => {
+    const token = getLastRegisteredPushToken();
+    if (api.hasAuthToken()) {
+      api.unregisterPushToken(token).catch(() => {});
+    }
     api.setAuthToken(null);
     setAuth(null);
+    setPushBanner(null);
     setSessionError(null);
   }, []);
 
@@ -57,9 +102,20 @@ export function AuthProvider({ children }) {
     );
   }, []);
 
+  const dismissPushBanner = useCallback(() => setPushBanner(null), []);
+
   return (
     <AuthContext.Provider
-      value={{ auth, checkingSession, sessionError, login, logout, updateProfile }}
+      value={{
+        auth,
+        checkingSession,
+        sessionError,
+        login,
+        logout,
+        updateProfile,
+        pushBanner,
+        dismissPushBanner,
+      }}
     >
       {children}
     </AuthContext.Provider>

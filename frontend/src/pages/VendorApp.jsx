@@ -2,9 +2,11 @@ import { Outlet, useNavigate } from "react-router-dom";
 import AppHeader from "../components/AppHeader.jsx";
 import AuthPage from "./AuthPage.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
+import { useLanguage } from "../context/LanguageContext.jsx";
 
 export default function VendorApp() {
   const { auth, checkingSession, sessionError, login, logout } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   function handleLogin(payload) {
@@ -25,7 +27,7 @@ export default function VendorApp() {
       {checkingSession ? (
         <div className="loading-state" role="status">
           <span className="loading-spinner" aria-hidden="true" />
-          Checking your account…
+          {t("common.checkingAccount")}
         </div>
       ) : canAccess ? (
         <Outlet context={{ auth }} />
@@ -34,7 +36,7 @@ export default function VendorApp() {
           {sessionError && <div className="status-message error" role="alert">{sessionError}</div>}
           {auth?.user && (
             <div className="status-message error" role="alert">
-              This area is for vendor accounts. You are signed in as a {auth.user.role}.
+              {t("guard.vendorOnly", { role: auth.user.role })}
             </div>
           )}
           <AuthPage onLogin={handleLogin} />

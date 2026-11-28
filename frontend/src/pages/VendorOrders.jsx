@@ -3,7 +3,7 @@ import { api, formatINR, todayISO } from "../api.js";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 
 export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [orders, setOrders] = useState([]);
   const [demandRequests, setDemandRequests] = useState([]);
   const [transactions, setTransactions] = useState([]);
@@ -45,8 +45,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
     setBusyId(`order-${orderId}`);
     try {
       await api.updateOrderStatus(orderId, status, extra);
-      const suffix = extra.payment_mode ? ` (${extra.payment_mode.toUpperCase()} logged)` : "";
-      setNotice(`Order #${orderId} marked as ${status}${suffix}.`);
+      setNotice(t("orders.statusUpdated", { id: orderId, status: t(`orders.status.${status}`) }));
       await load();
       if (onOrderChange) await onOrderChange();
     } catch (updateError) {
@@ -62,7 +61,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
     setBusyId(`demand-${requestId}`);
     try {
       await api.confirmDemand(requestId, tokenPaid);
-      setNotice(tokenPaid ? "Pre-order confirmed with token payment." : "Pre-order confirmed.");
+      setNotice(tokenPaid ? t("orders.confirmToken") : t("orders.confirm"));
       await load();
       if (onOrderChange) await onOrderChange();
     } catch (confirmError) {
@@ -84,7 +83,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
         mode: txnMode,
       });
       setTxnAmount("");
-      setNotice("Payment recorded.");
+      setNotice(t("orders.paymentRecorded"));
       await load();
     } catch (txnError) {
       setError(txnError.message);
@@ -93,7 +92,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
     }
   }
 
-  if (!vendorId) return <p className="empty-state">Choose a vendor to view orders.</p>;
+  if (!vendorId) return <p className="empty-state">{t("orders.chooseVendor")}</p>;
 
   return (
     <div>
@@ -103,18 +102,18 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
       <section>
         <div className="section-header">
           <div>
-            <h3>Customer orders</h3>
-            <span className="small-note">Accept, fulfill, or cancel pickup and delivery orders.</span>
+            <h3>{t("orders.heading")}</h3>
+            <span className="small-note">{t("orders.subheading")}</span>
           </div>
-          {!loading && <span className="status-pill confirmed">{orders.length} total</span>}
+          {!loading && <span className="status-pill confirmed">{orders.length} {t("common.total")}</span>}
         </div>
         {loading ? (
           <div className="loading-state" role="status">
             <span className="loading-spinner" aria-hidden="true" />
-            Loading your orders…
+            {t("orders.loading")}
           </div>
         ) : orders.length === 0 ? (
-          <p className="empty-state">No orders yet. New customer orders will appear here.</p>
+          <p className="empty-state">{t("orders.empty")}</p>
         ) : (
           <div className="order-list">
             {orders.map((order) => {
@@ -124,19 +123,22 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
               const itemSummary = (order.items || [])
                 .map((it) => `${getLocalizedName(it, lang) || "Item"} × ${it.quantity}`)
                 .join(", ");
+              const itemCountLabel = itemCount === 1
+                ? t("orders.itemSingle", { count: itemCount })
+                : t("orders.itemPlural", { count: itemCount });
               return (
                 <article key={order.id} className="order-card order-card-stack">
                   <div>
                     <div className="order-title">
-                      Order #{order.id}{order.buyer_name ? ` · ${order.buyer_name}` : ""}
+                      {t("orders.orderNumber", { id: order.id })}{order.buyer_name ? ` · ${order.buyer_name}` : ""}
                     </div>
                     <div className="order-meta">
-                      {itemCount} {itemCount === 1 ? "item" : "items"} · {order.mode} · {formatINR(order.total_amount)}
+                      {itemCountLabel} · {order.mode} · {formatINR(order.total_amount)}
                     </div>
                     {itemSummary && <div className="order-meta">{itemSummary}</div>}
                   </div>
                   <div className="order-actions">
-                    <span className={`status-pill ${status}`}>{status}</span>
+                    <span className={`status-pill ${status}`}>{t(`orders.status.${status}`)}</span>
                     {status === "pending" && (
                       <>
                         <button
@@ -145,7 +147,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                           disabled={isBusy}
                           onClick={() => handleOrderStatus(order.id, "accepted")}
                         >
-                          Accept
+                          {t("orders.accept")}
                         </button>
                         <button
                           className="ghost"
@@ -153,7 +155,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                           disabled={isBusy}
                           onClick={() => handleOrderStatus(order.id, "cancelled")}
                         >
-                          Cancel
+                          {t("common.cancel")}
                         </button>
                       </>
                     )}
@@ -165,7 +167,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                           disabled={isBusy}
                           onClick={() => handleOrderStatus(order.id, "fulfilled", { payment_mode: "cash" })}
                         >
-                          Fulfill (Cash)
+                          {t("orders.fulfillCash")}
                         </button>
                         <button
                           className="primary btn-compact"
@@ -173,7 +175,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                           disabled={isBusy}
                           onClick={() => handleOrderStatus(order.id, "fulfilled", { payment_mode: "upi" })}
                         >
-                          Fulfill (UPI)
+                          {t("orders.fulfillUpi")}
                         </button>
                         <button
                           className="ghost"
@@ -181,7 +183,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                           disabled={isBusy}
                           onClick={() => handleOrderStatus(order.id, "cancelled")}
                         >
-                          Cancel
+                          {t("common.cancel")}
                         </button>
                       </>
                     )}
@@ -198,11 +200,11 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
       <section>
         <div className="section-header">
           <div>
-            <h3>Pre-order demand requests</h3>
-            <span className="small-note">Buyer lists feeding tomorrow's wholesale procurement plan.</span>
+            <h3>{t("orders.demandHeading")}</h3>
+            <span className="small-note">{t("orders.demandSubheading")}</span>
           </div>
           <div className="field" style={{ maxWidth: "180px" }}>
-            <label htmlFor="demand-date">Pickup date</label>
+            <label htmlFor="demand-date">{t("orders.pickupDate")}</label>
             <input
               id="demand-date"
               type="date"
@@ -213,7 +215,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
         </div>
 
         {demandRequests.length === 0 ? (
-          <p className="empty-state">No pre-orders requested for {demandDate}.</p>
+          <p className="empty-state">{t("orders.noDemand", { date: demandDate })}</p>
         ) : (
           <div className="order-list">
             {demandRequests.map((req) => {
@@ -223,14 +225,14 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                 <article key={req.id} className="order-card order-card-stack">
                   <div>
                     <div className="order-title">
-                      {getLocalizedName(req, lang)} · {req.quantity} ({req.buyer_name || "Customer"})
+                      {getLocalizedName(req, lang)} · {req.quantity} ({req.buyer_name || t("auth.roleCustomer")})
                     </div>
                     <div className="order-meta">
-                      For {req.requested_for_date} · Payment: {req.payment_status === "token_paid" ? "Token paid" : "Unpaid"}
+                      {t("orders.forDate", { date: req.requested_for_date })} · {t("orders.paymentLabel")}: {req.payment_status === "token_paid" ? t("orders.tokenPaid") : t("orders.unpaid")}
                     </div>
                   </div>
                   <div className="order-actions">
-                    <span className={`status-pill ${status}`}>{status}</span>
+                    <span className={`status-pill ${status}`}>{t(`orders.status.${status}`)}</span>
                     {status === "pending" && (
                       <>
                         <button
@@ -239,7 +241,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                           disabled={isBusy}
                           onClick={() => handleConfirmDemand(req.id, false)}
                         >
-                          Confirm
+                          {t("orders.confirm")}
                         </button>
                         <button
                           className="primary btn-compact"
@@ -247,7 +249,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                           disabled={isBusy}
                           onClick={() => handleConfirmDemand(req.id, true)}
                         >
-                          Confirm + Token paid
+                          {t("orders.confirmToken")}
                         </button>
                       </>
                     )}
@@ -264,13 +266,13 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
       <section>
         <div className="section-header">
           <div>
-            <h3>Payment log</h3>
-            <span className="small-note">Record UPI or cash payments received at the stall.</span>
+            <h3>{t("orders.paymentHeading")}</h3>
+            <span className="small-note">{t("orders.paymentSubheading")}</span>
           </div>
         </div>
         <form onSubmit={handleRecordTransaction} className="field-row" style={{ alignItems: "flex-end" }}>
           <div className="field">
-            <label htmlFor="txn-amount">Amount (₹)</label>
+            <label htmlFor="txn-amount">{t("orders.amount")}</label>
             <input
               id="txn-amount"
               type="number"
@@ -283,18 +285,18 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
             />
           </div>
           <div className="field">
-            <label htmlFor="txn-mode">Payment mode</label>
+            <label htmlFor="txn-mode">{t("orders.paymentMode")}</label>
             <select
               id="txn-mode"
               value={txnMode}
               onChange={(event) => setTxnMode(event.target.value)}
             >
-              <option value="upi">UPI</option>
-              <option value="cash">Cash</option>
+              <option value="upi">{t("orders.upi")}</option>
+              <option value="cash">{t("orders.cash")}</option>
             </select>
           </div>
           <button className="primary" type="submit" disabled={savingTxn}>
-            {savingTxn ? "Recording…" : "Record payment"}
+            {savingTxn ? t("orders.recording") : t("orders.recordPayment")}
           </button>
         </form>
 

@@ -1,12 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { formatINR, todayISO } from "../src/api.js";
-import { getLocalizedName } from "../src/utils/localization.js";
+import { getLocalizedName, translate } from "../src/utils/localization.js";
 import {
   enqueueStockEntry,
   flushStockQueue,
   listQueuedStockEntries,
 } from "../src/utils/offlineQueue.js";
+import {
+  getAvailableVoices,
+  pickVoice,
+  resolveSpeechLocale,
+  speakText,
+  stopSpeaking,
+} from "../src/utils/voice.js";
+import {
+  getLastRegisteredPushToken,
+  isNativePushSupported,
+} from "../src/utils/pushNotifications.js";
 
 test("todayISO formats YYYY-MM-DD in local time", () => {
   const today = todayISO(0);
@@ -49,4 +60,43 @@ test("offlineQueue enqueues and flushes stock entries with fallback storage", as
   assert.equal(result.remaining, 0);
   assert.equal(submitted.length, 2);
   assert.equal((await listQueuedStockEntries()).length, 0);
+});
+
+test("translate returns localized strings in English, Tamil, and Hindi with interpolation", () => {
+  assert.equal(translate("en", "nav.products"), "Products");
+  assert.equal(translate("ta", "nav.products"), "பொருட்கள்");
+  assert.equal(translate("hi", "nav.products"), "उत्पाद");
+  assert.equal(translate("en", "products.countPlural", { count: 3 }), "3 products");
+  assert.equal(translate("ta", "products.countPlural", { count: 3 }), "3 பொருட்கள்");
+  assert.equal(translate("ta", "chat.actionPause"), "நிறுத்தி வை");
+  assert.equal(translate("hi", "chat.autoSpeak"), "जवाब अपने-आप बोलें");
+});
+
+test("voice helpers resolve locales, pick best voice, and handle Node/SSR safely", () => {
+  assert.equal(resolveSpeechLocale("en"), "en-IN");
+  assert.equal(resolveSpeechLocale("ta"), "ta-IN");
+  assert.equal(resolveSpeechLocale("hi"), "hi-IN");
+
+  const voices = [
+    { name: "Google US English", lang: "en-US", default: true },
+    { name: "Google Tamil", lang: "ta-IN", default: false },
+    { name: "Lekha", lang: "hi-IN", default: false },
+  ];
+  assert.equal(pickVoice(voices, "ta")?.name, "Google Tamil");
+  assert.equal(pickVoice(voices, "hi", "Google US English")?.name, "Google US English");
+  assert.equal(pickVoice(voices, "fr")?.name, "Google US English");
+  assert.equal(pickVoice([], "en"), null);
+
+  // SSR safety when window/speechSynthesis are unavailable
+  assert.deepEqual(getAvailableVoices(), []);
+  assert.equal(speakText("Hello", { lang: "en" }), null);
+  assert.doesNotThrow(() => stopSpeaking());
+});
+
+test("push notification helpers and vision translations work safely in Node", () => {
+  assert.equal(isNativePushSupported(), false);
+  assert.equal(getLastRegisteredPushToken(), null);
+  assert.equal(translate("en", "vision.addToCatalog"), "Add to catalog");
+  assert.equal(translate("ta", "vision.detectedBill"), "மண்டி பில்");
+  assert.equal(translate("hi", "vision.detectedProduce"), "सब्ज़ी पहचानी गई");
 });

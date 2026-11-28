@@ -2,19 +2,19 @@ import { Link } from "react-router-dom";
 import { LANGUAGES, useLanguage } from "../context/LanguageContext.jsx";
 
 export default function AppHeader({ user, onLogout }) {
-  const { lang, setLang } = useLanguage();
+  const { lang, setLang, t } = useLanguage();
 
   return (
     <header className="app-header">
-      <Link className="app-brand" to="/" aria-label="Veggie Vendor home">
+      <Link className="app-brand" to="/" aria-label={t("app.homeAria")}>
         <span className="brand-mark" aria-hidden="true">🥬</span>
         <span>
-          <span className="app-title">Veggie Vendor</span>
-          <span className="app-subtitle">Local produce. Better everyday business.</span>
+          <span className="app-title">{t("app.title")}</span>
+          <span className="app-subtitle">{t("app.subtitle")}</span>
         </span>
       </Link>
       <div className="topbar-actions">
-        <div className="lang-switcher" role="group" aria-label="Language">
+        <div className="lang-switcher" role="group" aria-label={t("app.languageAria")}>
           {LANGUAGES.map((entry) => (
             <button
               key={entry.code}
@@ -28,7 +28,7 @@ export default function AppHeader({ user, onLogout }) {
         </div>
         {user && (
           <button className="ghost" type="button" onClick={onLogout}>
-            Sign out
+            {t("common.signOut")}
           </button>
         )}
       </div>

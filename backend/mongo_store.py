@@ -124,6 +124,7 @@ def vendor_doc_to_dict(doc: dict[str, Any]) -> dict[str, Any]:
         "trust_score": doc.get("trust_score", 5.0),
         "timezone": doc.get("timezone", "Asia/Kolkata"),
         "upi_id": doc.get("upi_id"),
+        "payment_qr_url": doc.get("payment_qr_url"),
     }
 
 
@@ -216,6 +217,7 @@ def create_user_and_profile(
                 "trust_score": 5.0,
                 "timezone": "Asia/Kolkata",
                 "upi_id": None,
+                "payment_qr_url": None,
                 "created_at": now,
             }
             mdb.vendors.insert_one(profile_doc)
@@ -310,6 +312,7 @@ def sync_from_sql_records(users: list[Any], vendors: list[Any], buyers: list[Any
                     "trust_score": v.trust_score,
                     "timezone": v.timezone,
                     "upi_id": v.upi_id,
+                    "payment_qr_url": getattr(v, "payment_qr_url", None),
                     "created_at": v.created_at or datetime.now(timezone.utc),
                 }
             },

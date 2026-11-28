@@ -106,9 +106,23 @@ export const api = {
     request(`/vendors/nearby?lat=${lat}&lng=${lng}&radius_km=${radius_km}`),
   listBuyers: () => request("/buyers"),
   getProducts: () => request("/products"),
+  createProduct: (payload) =>
+    request("/products", { method: "POST", body: JSON.stringify(payload) }),
   getVendor: (vendorId) => request(`/vendors/${vendorId}`),
   updateVendor: (vendorId, payload) =>
     request(`/vendors/${vendorId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  uploadVendorPaymentQrFile: (vendorId, file) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request(`/vendors/${vendorId}/payment-qr`, { method: "POST", body: form });
+  },
+  setVendorPaymentQrUrl: (vendorId, url) =>
+    request(`/vendors/${vendorId}/payment-qr`, {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
+  deleteVendorPaymentQr: (vendorId) =>
+    request(`/vendors/${vendorId}/payment-qr`, { method: "DELETE" }),
 
   addStockEntry: (payload) =>
     request("/stock", { method: "POST", body: JSON.stringify(payload) }),
@@ -134,7 +148,63 @@ export const api = {
   getMyOrders: () => request("/orders"),
   getVendorCatalog: (vendorId) => request(`/vendors/${vendorId}/catalog`),
   upsertVendorProduct: (vendorId, payload) =>
-    request(`/vendors/${vendorId}/catalog`, { method: "POST", body: JSON.stringify(payload) }),
+    request(`/vendors/${vendorId}/catalog`, {
+      method: "POST",
+      body: typeof FormData !== "undefined" && payload instanceof FormData
+        ? payload
+        : JSON.stringify(payload),
+    }),
+  vendorChatCatalog: (vendorId, payload) =>
+    request(`/vendors/${vendorId}/chat-catalog`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  customerChatOrder: (payload) =>
+    request("/customer/chat-order", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  transcribeVoice: (audioBlob, lang = "") => {
+    const form = new FormData();
+    const ext = audioBlob?.type?.includes("mp4")
+      ? "m4a"
+      : audioBlob?.type?.includes("ogg")
+        ? "ogg"
+        : "webm";
+    form.append("audio", audioBlob, `voice.${ext}`);
+    if (lang) form.append("lang", lang);
+    return request("/voice/transcribe", {
+      method: "POST",
+      body: form,
+    });
+  },
+  vendorVisionScan: (vendorId, file, mode = "auto", savePhoto = true) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("mode", mode);
+    form.append("save_photo", savePhoto ? "true" : "false");
+    return request(`/vendors/${vendorId}/vision-scan`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  vendorVisionApply: (vendorId, payload) =>
+    request(`/vendors/${vendorId}/vision-apply`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  registerPushToken: (payload) =>
+    request("/notifications/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  unregisterPushToken: (token) =>
+    request("/notifications/register", {
+      method: "DELETE",
+      body: JSON.stringify(token ? { token } : {}),
+    }),
+  getNotificationStatus: () => request("/notifications/status"),
+  getStorageStatus: () => request("/storage/status"),
   getVendorOrders: (vendorId) => request(`/vendors/${vendorId}/orders`),
   updateOrderStatus: (orderId, status, extra = {}) =>
     request(`/orders/${orderId}/status`, {

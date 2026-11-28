@@ -1,33 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
-
-async function compressImageFile(file, maxWidth = 1200, quality = 0.82) {
-  if (!file.type.startsWith("image/") || typeof createImageBitmap === "undefined") {
-    return file;
-  }
-  try {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, maxWidth / bitmap.width);
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-    const blob = await new Promise((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", quality)
-    );
-    if (!blob) return file;
-    const safeBase = file.name.replace(/\.[^.]+$/, "");
-    return new File([blob], `${safeBase}.jpg`, { type: "image/jpeg" });
-  } catch {
-    return file;
-  }
-}
+import { useLanguage } from "../context/LanguageContext.jsx";
+import { compressImageFile } from "../utils/imageCompress.js";
 
 export default function ImageGallery({ vendorId }) {
+  const { t } = useLanguage();
   const [images, setImages] = useState([]);
   const [url, setUrl] = useState("");
   const [caption, setCaption] = useState("");
@@ -67,7 +44,7 @@ export default function ImageGallery({ vendorId }) {
       const saved = await api.uploadVendorPhotoFile(vendorId, compressed, caption.trim());
       setImages((previous) => [saved, ...previous]);
       setCaption("");
-      setNotice("Produce photo uploaded and saved.");
+      setNotice(t("gallery.uploaded"));
     } catch (uploadError) {
       setError(uploadError.message);
     } finally {
@@ -82,7 +59,7 @@ export default function ImageGallery({ vendorId }) {
     try {
       const imageUrl = new URL(url);
       if (!["http:", "https:"].includes(imageUrl.protocol)) {
-        setError("Enter a secure HTTP or HTTPS image URL.");
+        setError(t("gallery.invalidUrl"));
         return;
       }
       if (!vendorId) {
@@ -96,9 +73,9 @@ export default function ImageGallery({ vendorId }) {
       setImages((previous) => [saved, ...previous]);
       setUrl("");
       setCaption("");
-      setNotice("Image link saved to your gallery.");
+      setNotice(t("gallery.urlSaved"));
     } catch (addError) {
-      setError(addError.message || "Enter a valid image URL.");
+      setError(addError.message || t("gallery.invalidUrl"));
     } finally {
       setSaving(false);
     }
@@ -124,27 +101,39 @@ export default function ImageGallery({ vendorId }) {
 
       <div className="field-row" style={{ alignItems: "flex-end" }}>
         <div className="field">
-          <label htmlFor="gallery-caption">Caption (optional)</label>
+          <label htmlFor="gallery-caption">{t("gallery.captionLabel")}</label>
           <input
             id="gallery-caption"
             type="text"
-            placeholder="e.g. Fresh morning tomatoes"
+            placeholder={t("gallery.captionPlaceholder")}
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
           />
         </div>
         {vendorId && (
-          <label className="primary" style={{ cursor: saving ? "not-allowed" : "pointer" }}>
-            {saving ? "Uploading…" : "Upload photo"}
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              capture="environment"
-              onChange={handleFileUpload}
-              disabled={saving}
-              style={{ display: "none" }}
-            />
-          </label>
+          <div className="button-row">
+            <label className="primary" style={{ cursor: saving ? "not-allowed" : "pointer" }}>
+              {saving ? t("gallery.uploading") : `📷 ${t("common.camera")}`}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileUpload}
+                disabled={saving}
+                style={{ display: "none" }}
+              />
+            </label>
+            <label className="ghost camera-trigger" style={{ cursor: saving ? "not-allowed" : "pointer" }}>
+              🖼️ {t("common.gallery")}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleFileUpload}
+                disabled={saving}
+                style={{ display: "none" }}
+              />
+            </label>
+          </div>
         )}
       </div>
 
@@ -152,21 +141,21 @@ export default function ImageGallery({ vendorId }) {
         <input
           type="url"
           aria-label="Image URL"
-          placeholder="Or paste an HTTP/HTTPS image URL"
+          placeholder={t("gallery.urlPlaceholder")}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           required
         />
-        <button className="ghost" type="submit" disabled={saving}>Add URL</button>
+        <button className="ghost" type="submit" disabled={saving}>{t("gallery.addUrl")}</button>
       </form>
 
       {loading ? (
         <div className="loading-state" role="status">
           <span className="loading-spinner" aria-hidden="true" />
-          Loading gallery…
+          {t("gallery.loading")}
         </div>
       ) : images.length === 0 ? (
-        <p className="empty-state">No produce photos yet. Upload a camera shot or add an image link above.</p>
+        <p className="empty-state">{t("gallery.empty")}</p>
       ) : (
         <div className="gallery-grid">
           {images.map((img) => (
@@ -179,7 +168,7 @@ export default function ImageGallery({ vendorId }) {
                   className="text-button"
                   onClick={() => handleDelete(img.id)}
                 >
-                  Remove
+                  {t("common.remove")}
                 </button>
               </div>
             </div>

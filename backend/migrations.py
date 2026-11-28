@@ -63,10 +63,37 @@ def _migration_003_pgvector_extension():
         pass
 
 
+def _migration_004_vendor_payment_qr_url():
+    inspector = inspect(db.engine)
+    if "vendors" not in inspector.get_table_names():
+        return
+    cols = {col["name"] for col in inspector.get_columns("vendors")}
+    if "payment_qr_url" not in cols:
+        with db.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE vendors ADD COLUMN payment_qr_url VARCHAR(500)"))
+
+
+def _migration_005_vendor_product_image_url():
+    inspector = inspect(db.engine)
+    if "vendor_products" not in inspector.get_table_names():
+        return
+    cols = {col["name"] for col in inspector.get_columns("vendor_products")}
+    if "image_url" not in cols:
+        with db.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE vendor_products ADD COLUMN image_url VARCHAR(500)"))
+
+
+def _migration_006_device_tokens():
+    db.create_all()
+
+
 MIGRATIONS = [
     ("001_vendor_upi_id", _migration_001_vendor_upi_id),
     ("002_create_missing_tables", _migration_002_create_missing_tables),
     ("003_pgvector_extension", _migration_003_pgvector_extension),
+    ("004_vendor_payment_qr_url", _migration_004_vendor_payment_qr_url),
+    ("005_vendor_product_image_url", _migration_005_vendor_product_image_url),
+    ("006_device_tokens", _migration_006_device_tokens),
 ]
 
 

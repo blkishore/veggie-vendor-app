@@ -674,3 +674,436 @@ def test_ml_forecaster_and_vendor_assistant(client, app, seeded):
     assert "get_wastage_report" in body["tools_used"]
     assert "get_procurement_list" in body["tools_used"]
     assert "Tomato" in body["answer"]
+
+
+def test_custom_product_creation_image_upload_and_payment_qr(client, seeded):
+    import io
+
+    vendor_headers = login(client, "9000000000", "vendorpass")
+
+    # 1. Create custom product -> auto-populates Tamil & Hindi translations
+    prod_resp = client.post(
+        "/api/products",
+        headers=vendor_headers,
+        json={"name": "Ladies Finger", "unit": "kg"},
+    )
+    assert prod_resp.status_code == 201
+    prod = prod_resp.get_json()
+    assert prod["name"] == "Ladies Finger"
+    assert prod["name_ta"] == "வெண்டைக்காய்"
+    assert prod["name_hi"] == "भिंडी"
+
+    # Case-insensitive duplicate returns existing product (200)
+    dup_resp = client.post(
+        "/api/products",
+        headers=vendor_headers,
+        json={"name": "ladies finger", "unit": "kg"},
+    )
+    assert dup_resp.status_code == 200
+    assert dup_resp.get_json()["id"] == prod["id"]
+
+    # 2. Upsert vendor catalog listing with product image file attached directly
+    listing_resp = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/catalog",
+        headers=vendor_headers,
+        data={
+            "product_id": str(prod["id"]),
+            "price": "45.5",
+            "stock": "12",
+            "available": "true",
+            "file": (io.BytesIO(b"\xff\xd8\xff\xe0dummyjpeg"), "okra.jpg"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert listing_resp.status_code == 201
+    listing = listing_resp.get_json()
+    assert listing["image_url"].startswith("/api/uploads/")
+    assert listing["product_name"] == "Ladies Finger"
+
+    # 3. Upload and delete vendor payment QR image
+    qr_resp = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/payment-qr",
+        headers=vendor_headers,
+        data={"file": (io.BytesIO(b"\x89PNG\r\n\x1a\ndummypng"), "payqr.png")},
+        content_type="multipart/form-data",
+    )
+    assert qr_resp.status_code == 201
+    assert qr_resp.get_json()["payment_qr_url"].startswith("/api/uploads/")
+
+    del_qr = client.delete(
+        f"/api/vendors/{seeded['vendor_id']}/payment-qr",
+        headers=vendor_headers,
+    )
+    assert del_qr.status_code == 200
+    assert del_qr.get_json()["payment_qr_url"] is None
+
+
+def test_tanglish_resolution_and_vendor_customer_chat_flows(client, seeded):
+    vendor_headers = login(client, "9000000000", "vendorpass")
+    buyer_headers = login(client, "9000000001", "buyerpass")
+
+    # 1. Typing 'thakkali' resolves to existing 'Tomato' and enriches Tamil/Hindi fields
+    thakkali_resp = client.post(
+        "/api/products",
+        headers=vendor_headers,
+        json={"name": "thakkali", "unit": "kg"},
+    )
+    assert thakkali_resp.status_code == 200
+    thakkali_data = thakkali_resp.get_json()
+    assert thakkali_data["id"] == seeded["product_id"]
+    assert thakkali_data["name"] == "Tomato"
+    assert thakkali_data["name_ta"] == "தக்காளி"
+    assert thakkali_data["name_hi"] == "टमाटर"
+
+    # 2. Vendor Chat-to-Catalog preview & apply (Tanglish + English mix)
+    preview = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/chat-catalog",
+        headers=vendor_headers,
+        json={
+            "message": "thakkali 40 rs 20kg, vendakkai 50 rs 10kg, kovakkai 60 rs 5kg",
+            "apply": False,
+        },
+    )
+    assert preview.status_code == 200
+    p_items = preview.get_json()["items"]
+    assert len(p_items) == 3
+    assert [it["name"] for it in p_items] == ["Tomato", "Ladies Finger", "Ivy Gourd"]
+    assert p_items[1]["name_ta"] == "வெண்டைக்காய்"
+    assert p_items[2]["name_ta"] == "கோவக்காய்"
+
+    applied = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/chat-catalog",
+        headers=vendor_headers,
+        json={"items": p_items, "apply": True},
+    )
+    assert applied.status_code == 201
+    assert applied.get_json()["applied_count"] == 3
+
+    # Verify newly created products now show up in GET /api/products dropdown
+    all_prods = client.get("/api/products").get_json()
+    names = {p["name"] for p in all_prods}
+    assert {"Tomato", "Ladies Finger", "Ivy Gourd"} <= names
+
+    # 3. Customer Chat-to-Order against vendor's catalog
+    chat_order = client.post(
+        "/api/customer/chat-order",
+        headers=buyer_headers,
+        json={
+            "vendor_id": seeded["vendor_id"],
+            "message": "thakkali 2kg, vendakkai 500g, murungaikkai 1kg",
+        },
+    )
+    assert chat_order.status_code == 200
+    co_body = chat_order.get_json()
+    assert co_body["intent"] == "order"
+    matched = co_body["matched_items"]
+    assert len(matched) == 3
+    assert matched[0]["product_name"] == "Tomato"
+    assert matched[0]["available_now"] is True
+    assert matched[0]["price"] == 40.0
+    assert matched[0]["quantity"] == 2.0
+    assert matched[1]["product_name"] == "Ladies Finger"
+    assert matched[1]["available_now"] is True
+    assert matched[1]["quantity"] == 0.5
+    assert matched[2]["product_name"] == "Drumstick"
+    assert matched[2]["available_now"] is False
+
+    # 4. Pre-order intent detection ('nalakku' = tomorrow)
+    chat_preorder = client.post(
+        "/api/customer/chat-order",
+        headers=buyer_headers,
+        json={"vendor_id": seeded["vendor_id"], "message": "nalakku thakkali 3kg"},
+    )
+    assert chat_preorder.status_code == 200
+    assert chat_preorder.get_json()["intent"] == "preorder"
+
+
+def test_voice_transcribe_endpoint_and_fallback(client, seeded, monkeypatch):
+    import io
+    import app as app_module
+
+    # Unauthenticated request rejected
+    unauth = client.post("/api/voice/transcribe")
+    assert unauth.status_code == 401
+
+    vendor_headers = login(client, "9000000000", "vendorpass")
+
+    # When GROQ_API_KEY is unset, returns 503 voice_unavailable so client falls back
+    monkeypatch.setattr(app_module, "is_groq_whisper_enabled", lambda: False)
+    unavailable = client.post(
+        "/api/voice/transcribe",
+        headers=vendor_headers,
+        data={"audio": (io.BytesIO(b"RIFF....WAVEfmt "), "clip.webm")},
+        content_type="multipart/form-data",
+    )
+    assert unavailable.status_code == 503
+    assert unavailable.get_json()["error"] == "voice_unavailable"
+
+    # When enabled, missing audio returns 400 and valid audio uses Whisper helper
+    monkeypatch.setattr(app_module, "is_groq_whisper_enabled", lambda: True)
+    no_file = client.post("/api/voice/transcribe", headers=vendor_headers)
+    assert no_file.status_code == 400
+
+    monkeypatch.setattr(
+        app_module,
+        "transcribe_audio_bytes",
+        lambda audio_bytes, filename="audio.webm", content_type="audio/webm", lang=None: {
+            "text": "thakkali 2kg",
+            "model": "whisper-large-v3-turbo",
+            "language": lang or "auto",
+        },
+    )
+    ok = client.post(
+        "/api/voice/transcribe",
+        headers=vendor_headers,
+        data={"audio": (io.BytesIO(b"fake-audio-bytes"), "voice.webm"), "lang": "ta"},
+        content_type="multipart/form-data",
+    )
+    assert ok.status_code == 200
+    assert ok.get_json()["text"] == "thakkali 2kg"
+    assert ok.get_json()["language"] == "ta"
+
+
+def test_chat_intent_actions_pause_resume_remove_cancel(client, seeded):
+    vendor_headers = login(client, "9000000000", "vendorpass")
+    buyer_headers = login(client, "9000000001", "buyerpass")
+
+    # Seed Tomato into vendor catalog via chat-catalog
+    seed_res = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/chat-catalog",
+        headers=vendor_headers,
+        json={"message": "thakkali 40 rs 10kg", "apply": True},
+    )
+    assert seed_res.status_code == 201
+
+    # Pause tomato via chat
+    pause_preview = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/chat-catalog",
+        headers=vendor_headers,
+        json={"message": "pause thakkali", "apply": False},
+    )
+    assert pause_preview.status_code == 200
+    pause_items = pause_preview.get_json()["items"]
+    assert pause_items[0]["action"] == "pause"
+
+    pause_apply = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/chat-catalog",
+        headers=vendor_headers,
+        json={"items": pause_items, "apply": True},
+    )
+    assert pause_apply.status_code == 201
+    catalog = client.get(f"/api/vendors/{seeded['vendor_id']}/catalog").get_json()
+    tomato_entry = next(it for it in catalog if it["product_name"] == "Tomato")
+    assert tomato_entry["available"] is False
+
+    # Resume tomato via chat
+    resume_apply = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/chat-catalog",
+        headers=vendor_headers,
+        json={"message": "resume tomato", "apply": True},
+    )
+    assert resume_apply.status_code == 201
+    catalog_after = client.get(f"/api/vendors/{seeded['vendor_id']}/catalog").get_json()
+    tomato_after = next(it for it in catalog_after if it["product_name"] == "Tomato")
+    assert tomato_after["available"] is True
+
+    # Customer remove item & set quantity actions
+    remove_res = client.post(
+        "/api/customer/chat-order",
+        headers=buyer_headers,
+        json={"vendor_id": seeded["vendor_id"], "message": "remove thakkali"},
+    )
+    assert remove_res.status_code == 200
+    assert remove_res.get_json()["matched_items"][0]["action"] == "remove"
+
+    # Place a pending order and cancel it via chat ("cancel last order")
+    placed = client.post(
+        "/api/orders",
+        headers=buyer_headers,
+        json={
+            "buyer_id": seeded["buyer_id"],
+            "vendor_id": seeded["vendor_id"],
+            "mode": "pickup",
+            "items": [{"product_id": tomato_after["product_id"], "quantity": 1}],
+        },
+    )
+    assert placed.status_code == 201
+    order_id = placed.get_json()["id"]
+
+    cancel_chat = client.post(
+        "/api/customer/chat-order",
+        headers=buyer_headers,
+        json={"vendor_id": seeded["vendor_id"], "message": "cancel last order"},
+    )
+    assert cancel_chat.status_code == 200
+    assert cancel_chat.get_json()["intent"] == "cancel_last_order"
+    my_orders = client.get("/api/orders", headers=buyer_headers).get_json()
+    cancelled = next(o for o in my_orders if o["id"] == order_id)
+    assert cancelled["status"] == "cancelled"
+
+
+def test_gemini_vision_scan_and_apply(client, seeded, monkeypatch):
+    import io
+    import app as app_module
+
+    vendor_headers = login(client, "9000000000", "vendorpass")
+
+    # 1. Unavailable when GEMINI_API_KEY / deterministic mode is active
+    monkeypatch.setattr(app_module, "is_vision_enabled", lambda: False)
+    unavail = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/vision-scan",
+        headers=vendor_headers,
+        data={"file": (io.BytesIO(b"\xff\xd8\xff\xe0fakejpg"), "bill.jpg"), "mode": "bill"},
+        content_type="multipart/form-data",
+    )
+    assert unavail.status_code == 503
+    assert unavail.get_json()["error"] == "vision_unavailable"
+
+    # 2. Mock Vision scan of a mandi bill with Tanglish item + uploaded image
+    monkeypatch.setattr(app_module, "is_vision_enabled", lambda: True)
+    monkeypatch.setattr(
+        app_module,
+        "scan_produce_or_bill_image",
+        lambda image_bytes, mime_type="image/jpeg", mode="auto", existing_products=None, vendor_catalog=None: {
+            "detected_type": "mandi_bill",
+            "summary": "Detected 2 items from mandi bill.",
+            "provider": "gemini",
+            "model": "gemini-2.5-flash",
+            "items": [
+                {
+                    "input_text": "thakkali",
+                    "action": "upsert",
+                    "raw_name": "thakkali",
+                    "product_id": seeded["product_id"],
+                    "name": "Tomato",
+                    "name_ta": "தக்காளி",
+                    "name_hi": "टमाटर",
+                    "unit": "kg",
+                    "price": 40.0,
+                    "stock": 25.0,
+                    "quantity": 25.0,
+                    "unit_cost": 28.0,
+                    "is_new_product": False,
+                    "confidence": 0.95,
+                },
+                {
+                    "input_text": "vendakkai",
+                    "action": "upsert",
+                    "raw_name": "vendakkai",
+                    "product_id": None,
+                    "name": "Ladies Finger",
+                    "name_ta": "வெண்டைக்காய்",
+                    "name_hi": "भिंडी",
+                    "unit": "kg",
+                    "price": 50.0,
+                    "stock": 10.0,
+                    "quantity": 10.0,
+                    "unit_cost": 34.0,
+                    "is_new_product": True,
+                    "confidence": 0.91,
+                },
+            ],
+        },
+    )
+
+    scan_resp = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/vision-scan",
+        headers=vendor_headers,
+        data={"file": (io.BytesIO(b"\xff\xd8\xff\xe0fakejpg"), "mandi.jpg"), "mode": "bill"},
+        content_type="multipart/form-data",
+    )
+    assert scan_resp.status_code == 200
+    scan_json = scan_resp.get_json()
+    assert scan_json["detected_type"] == "mandi_bill"
+    assert len(scan_json["items"]) == 2
+    assert scan_json["scanned_image_url"].startswith("/api/uploads/")
+
+    # 3. Apply scanned items to BOTH catalog & DailyStock
+    apply_resp = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/vision-apply",
+        headers=vendor_headers,
+        json={
+            "target": "both",
+            "scanned_image_url": scan_json["scanned_image_url"],
+            "items": scan_json["items"],
+        },
+    )
+    assert apply_resp.status_code == 201
+    apply_json = apply_resp.get_json()
+    assert apply_json["applied_count"] == 2
+    assert len(apply_json["catalog_items"]) == 2
+    assert len(apply_json["stock_entries"]) == 2
+    assert apply_json["catalog_items"][0]["image_url"] == scan_json["scanned_image_url"]
+
+    stock_rows = client.get(f"/api/vendors/{seeded['vendor_id']}/stock", headers=vendor_headers).get_json()
+    by_name = {row["product"]: row for row in stock_rows}
+    assert by_name["Tomato"]["purchased_qty"] == 25.0
+    assert by_name["Tomato"]["unit_cost"] == 28.0
+    assert by_name["Ladies Finger"]["purchased_qty"] == 10.0
+    assert by_name["Ladies Finger"]["unit_cost"] == 34.0
+
+
+def test_fcm_push_registration_order_trigger_and_storage_status(client, seeded, monkeypatch):
+    import app as app_module
+
+    vendor_headers = login(client, "9000000000", "vendorpass")
+    buyer_headers = login(client, "9000000001", "buyerpass")
+
+    # 1. Storage status & notification status
+    stor = client.get("/api/storage/status", headers=vendor_headers)
+    assert stor.status_code == 200
+    assert stor.get_json()["provider"] in {"local_disk", "cloudflare_r2", "s3"}
+
+    # 2. Register vendor FCM device token
+    reg = client.post(
+        "/api/notifications/register",
+        headers=vendor_headers,
+        json={"token": "fcm_vendor_test_token_123", "platform": "android", "device_name": "Pixel"},
+    )
+    assert reg.status_code == 201
+    assert reg.get_json()["registered"] is True
+
+    status_resp = client.get("/api/notifications/status", headers=vendor_headers)
+    assert status_resp.status_code == 200
+    assert status_resp.get_json()["registered_devices"] == 1
+
+    # 3. Ensure vendor has a sellable product and capture push notification when buyer orders
+    cat = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/catalog",
+        headers=vendor_headers,
+        json={"product_id": seeded["product_id"], "price": 40, "stock": 10, "available": True},
+    )
+    assert cat.status_code == 201
+
+    sent_pushes = []
+    monkeypatch.setattr(app_module, "is_fcm_configured", lambda: True)
+
+    def _fake_send(tokens, title, body, data=None):
+        sent_pushes.append({"tokens": tokens, "title": title, "body": body, "data": data})
+        return {"sent": len(tokens), "failed": 0, "unregistered_tokens": []}
+
+    monkeypatch.setattr(app_module, "send_push_to_tokens", _fake_send)
+
+    order_resp = client.post(
+        "/api/orders",
+        headers=buyer_headers,
+        json={
+            "buyer_id": seeded["buyer_id"],
+            "vendor_id": seeded["vendor_id"],
+            "mode": "pickup",
+            "items": [{"product_id": seeded["product_id"], "quantity": 2}],
+        },
+    )
+    assert order_resp.status_code == 201
+    assert len(sent_pushes) == 1
+    assert sent_pushes[0]["tokens"] == ["fcm_vendor_test_token_123"]
+    assert "New order" in sent_pushes[0]["title"]
+
+    # 4. Unregister token on logout
+    unreg = client.delete(
+        "/api/notifications/register",
+        headers=vendor_headers,
+        json={"token": "fcm_vendor_test_token_123"},
+    )
+    assert unreg.status_code == 200
+    assert unreg.get_json()["removed"] == 1

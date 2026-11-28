@@ -43,6 +43,27 @@ def _storage_config() -> dict:
     }
 
 
+def get_storage_status() -> dict:
+    """Return active photo storage provider status without exposing credentials."""
+    cfg = _storage_config()
+    if cfg["bucket"]:
+        provider = "cloudflare_r2" if "r2.cloudflarestorage.com" in cfg["endpoint_url"] else "s3"
+        return {
+            "provider": provider,
+            "configured": True,
+            "bucket": cfg["bucket"],
+            "prefix": cfg["prefix"],
+            "public_url_configured": bool(cfg["public_url"]),
+        }
+    return {
+        "provider": "local_disk",
+        "configured": False,
+        "bucket": None,
+        "prefix": cfg["prefix"],
+        "public_url_configured": False,
+    }
+
+
 def _create_s3_client(cfg: dict):
     """Instantiate a boto3 S3 client configured for Cloudflare R2 or AWS S3."""
     import boto3

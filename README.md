@@ -1,39 +1,113 @@
 # Veggie Vendor
 
-A vendor and customer application for local produce businesses. It includes:
-- Vendor daily purchase/sale entry → auto profit/loss, "copy yesterday's items", and offline PWA sync queue
-- **The demand loop**: buyers submit "tomorrow's list" (typed or voice input in English, Tamil, Hindi, or transliterations) → app aggregates pre-orders → blended with de-duplicated walk-in demand (heuristic or Ridge ML forecaster once 21+ days of history exist) → vendor's procurement list with wastage risk & purchase ranges
-- Order fulfillment auto-syncing into daily stock and UPI/cash payment logs
-- Bilingual UI (`EN / தமிழ் / हिन्दी`) and Unicode + Latin fuzzy product matching (`difflib`)
-- Scannable vendor cart QR deep links, mobile cart GPS updates, persistent photo uploads, and a grounded Market Assistant (`/api/vendors/<id>/assistant`, with optional Ollama integration)
-- Swagger/OpenAPI docs for the API, versioned DB migrations, and Dockerized Postgres + Flask + React
+A full-stack vendor and customer application for local produce businesses, combining a React PWA + Android (Capacitor) frontend, a Flask REST API, a FastAPI + LangGraph + MCP AI Agent Service, and a hybrid cloud database architecture (**MongoDB Atlas + Turso**).
 
-## Structure
+## Key Features
+- **Vendor daily operations:** Daily purchase/sale entry (`DailyStock`) with automatic cost, revenue, profit/loss, "copy yesterday's items", and an offline-first `IndexedDB` PWA sync queue.
+- **Demand aggregation loop:** Buyers submit "Tomorrow's list" via typed text or voice input (English, Tamil, Hindi, or Latin transliterations like `thakkali 2kg`) → fuzzy matcher parses items & quantities → blended with de-duplicated walk-in demand (heuristic or pure-Python Ridge ML forecaster once 21+ days of history exist) → vendor procurement list with wastage risk and purchase ranges.
+- **Order & payment lifecycle:** Pickup/delivery ordering (`pending` → `accepted` → `fulfilled` / `cancelled`) with automatic stock deduction, `DailyStock` + `Transaction` sync, UPI pay deep links (`upi://pay`), and WhatsApp order sharing (`wa.me`).
+- **Multilingual & mobile-first:** `EN / தமிழ் / हिन्दी` UI, scannable vendor cart QR codes (`/api/vendors/<id>/qr.svg`), nearby GPS vendor discovery, persistent stall photo uploads, PWA installability, and Capacitor Android packaging (`frontend/android`).
+- **AI Copilot & Analytics:** LangGraph `StateGraph` copilot with SSE streaming, human-in-the-loop (`interrupt()`/resume) pre-order confirmation, Hybrid RAG (dense embeddings + keyword + RRF), 3-tier guarded Text-to-SQL, statistical anomaly detection, PII masking, golden evaluation harness, and an MCP Streamable HTTP server (`/mcp`).
 
-```
+---
+
+## Tools, Websites & Services Used (What Goes Where)
+
+| Tool / Website | Category | What Details / Data Are Stored or Handled There | Key Config / Files |
+| :--- | :--- | :--- | :--- |
+| **[MongoDB Atlas](https://cloud.mongodb.com/)** (`mongodb+srv://...`) | Cloud NoSQL Database | **User, customer & vendor identity details:** `users` (login, phone, password hash, role), `buyers` (customer profiles & preferred vendor), `vendors` (stall name, GPS, hours, category, UPI ID, availability), and `counters`. | `MONGODB_URI`, `MONGODB_DB`, [backend/mongo_store.py](backend/mongo_store.py) |
+| **[Turso](https://turso.tech/)** (`libsql://...`) | Cloud SQLite (libSQL) Database | **Buying, selling & profit/loss transactional details:** `products`, `vendor_products` (listings, prices, stock), `daily_stock` (purchase cost, sales revenue, profit/loss), `orders`, `order_items`, `demand_requests` (pre-orders), `transactions` (UPI/cash logs), `vendor_photos` metadata, and `knowledge_chunks` (plus lightweight SQL mirror rows for foreign-key joins). | `DATABASE_URL`, `TURSO_AUTH_TOKEN`, [backend/turso_dbapi.py](backend/turso_dbapi.py) |
+| **[Bitwarden Secrets Manager](https://vault.bitwarden.com/)** | Cloud Secrets Vault | **Encrypted runtime/CI secrets** (`TURSO_AUTH_TOKEN`, `MONGODB_URI`, `JWT_SECRET_KEY`, `GEMINI_API_KEY`) managed outside Git (paired with `BW_ACCESS_TOKEN` / `bitwarden/sm-action@v2` for CI/CD). Non-secret settings remain in local `.env`. | `BW_ACCESS_TOKEN` |
+| **[Google AI Studio (Gemini)](https://aistudio.google.com/)** | LLM & Vision AI (Free Tier) | **Intent Mode for Chat, Vision Camera Scanning (vegetable photos & handwritten mandi bills), and Tier-3 Text-to-SQL** using `gemini-2.5-flash`. Optional — chat/assistant fall back cleanly offline. | `GEMINI_API_KEY`, `GEMINI_MODEL`, [backend/llm_provider.py](backend/llm_provider.py), [backend/vision_scanner.py](backend/vision_scanner.py) |
+| **[Groq Whisper](https://console.groq.com/)** | Speech-to-Text AI | **Noisy-market voice transcription (`whisper-large-v3-turbo`)** for English, Tamil, Hindi, Tanglish, and Hinglish (`MediaRecorder` -> `POST /api/voice/transcribe`, falling back to browser `SpeechRecognition` + Web Speech `speechSynthesis`). | `GROQ_API_KEY`, `GROQ_WHISPER_MODEL`, [backend/voice_transcribe.py](backend/voice_transcribe.py), [frontend/src/utils/voice.js](frontend/src/utils/voice.js) |
+| **[Cloudflare R2](https://developers.cloudflare.com/r2/)** *(or AWS S3)* | Cloud Object Storage | **Vendor product images, payment QR uploads & stall photos** when `R2_BUCKET` / `S3_BUCKET` is configured (proxies private buckets at `/api/uploads/cloud/<key>` and falls back to local `UPLOAD_DIR` when unset). | `R2_BUCKET`, `R2_ACCOUNT_ID`, `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, [backend/storage.py](backend/storage.py) |
+| **[Firebase Cloud Messaging (FCM)](https://firebase.google.com/)** | Mobile Push Notifications | **Real-time Android push alerts** when customers place orders, vendors update order statuses, or pre-orders arrive (`@capacitor/push-notifications` + FCM HTTP v1). | `FIREBASE_SERVICE_ACCOUNT_JSON`, `frontend/android/app/google-services.json`, [backend/fcm_push.py](backend/fcm_push.py) |
+| **[GitHub & Actions](https://github.com/)** | Source Control & CI/CD | Automated backend `pytest` suite, WSGI import check, and frontend `npm test` + `npm run build` on push/PR. | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| **[Capacitor](https://capacitorjs.com/)** + Android | Mobile Packaging | Wraps the built Vite/React app (`frontend/dist`) into a native Android project (`com.veggievendor.app`) for APK/Play Store builds, alongside `vite-plugin-pwa` for browser install. | [frontend/capacitor.config.json](frontend/capacitor.config.json), `frontend/android/` |
+| **PostgreSQL (`pgvector`) + Docker** *(optional)* | Local Container DB | Alternative all-in-one relational + `pgvector` database for `docker compose up --build` instead of Turso + MongoDB Atlas. | [docker-compose.yml](docker-compose.yml), [backend/alembic/](backend/alembic/) |
+| **UPI (`upi://pay`) & WhatsApp (`wa.me`)** | Deep Links | Client-side customer payment launch and order summary sharing with zero payment gateway fees. | [frontend/src/pages/BuyerList.jsx](frontend/src/pages/BuyerList.jsx) |
+
+### Tech Stack Summary
+- **Backend API:** Python, Flask 3, Flask-SQLAlchemy, Flasgger (Swagger UI at `/api/docs/`), PyJWT, `httpx`, `pymongo`, `gunicorn`.
+- **AI & Agent Service:** FastAPI, Uvicorn, Pydantic v2, LangGraph (`StateGraph` + HITL `interrupt()`), MCP (`mcp` Streamable HTTP), custom Hybrid RAG, Ridge ML & z-score anomaly detection.
+- **Data Pipeline:** PySpark (`data_pipelines/pyspark_etl.py`) with pure-Python CSV → JSON fallback for rolling demand & wastage ETL.
+- **Frontend & Mobile:** React 18, Vite 5, React Router v6, `vite-plugin-pwa` (Workbox), IndexedDB offline queue, Web Speech API, Capacitor Android.
+
+---
+
+## Repository Structure
+
+```text
 backend/
-  app.py                 routes + Swagger UI at /api/docs/
-  wsgi.py                Gunicorn entrypoint (runs migrations + empty-DB seed)
-  models.py              DB schema (SQLite locally, Postgres in Docker)
-  migrations.py          idempotent schema migrations (SQLite & PostgreSQL)
-  demand_prediction.py   de-duplicated heuristic + pure-Python Ridge ML forecast
-  product_matcher.py     Unicode + transliteration fuzzy matching & qty hints
-  qr_svg.py              pure-Python QR SVG generator for vendor cart deep links
-  assistant.py           grounded profit/wastage/procurement Q&A (optional Ollama)
-  seed.py                sample vendors, buyers, products, 30 days of history
-  tests/                 pytest suite (21 tests)
+  app.py                  Flask REST API, auth, Swagger UI (/api/docs/), and hybrid DB orchestration
+  wsgi.py                 Gunicorn entrypoint (runs migrations + empty-DB seed)
+  models.py               SQLAlchemy relational schema (Turso / SQLite / PostgreSQL)
+  turso_dbapi.py          Pure-Python DB-API 2.0 driver over Turso Hrana v2 HTTP API (/v2/pipeline)
+  mongo_store.py          MongoDB Atlas store for users, buyers (customers), and vendor profiles
+  migrations.py           Idempotent schema migrations (SQLite/Turso & PostgreSQL pgvector)
+  alembic/                Alembic migration environment and initial pgvector revision
+  demand_prediction.py    De-duplicated heuristic + pure-Python Ridge ML demand forecaster
+  anomaly_detector.py     Statistical wastage/demand z-score detector & forecast backtester
+  product_matcher.py      Unicode + transliteration fuzzy matching (difflib) & quantity extraction
+  knowledge_rag.py        Hybrid RAG (dense embeddings + keyword + RRF; pgvector or SQLite/Turso)
+  text_to_sql.py          3-tier Text-to-SQL (alias match → semantic registry → guarded LLM SQL)
+  pii_guard.py            PII redaction (phone, email, UPI, names) & read-only SQL/injection guardrails
+  langgraph_agent.py      LangGraph StateGraph Market Copilot with SSE streaming & HITL resume
+  llm_provider.py         Pluggable LLM router (Gemini, AWS Bedrock, Ollama, OpenAI, deterministic)
+  mcp_server.py           MCP tool definitions exposed by agent_service
+  eval_harness.py         Golden evaluation suite (NLP F1, RAG Hit@3/MRR, SQL safety, PII masking)
+  qr_svg.py               Pure-Python ISO/IEC 18004 QR SVG generator for vendor cart deep links
+  scheduler.py            Nightly analytics & knowledge-sync job (with Postgres advisory locking)
+  storage.py              Photo storage adapter (local disk or AWS S3)
+  seed.py                 Sample vendors, buyers, products, and 30 days of history (destructive)
+  tests/                  Pytest suites (test_api.py, test_product_matcher.py, test_ai_platform.py)
   Dockerfile
-frontend/                React (Vite + PWA) app
-  src/context/           AuthContext + LanguageContext (EN / தமிழ் / हिन्दी)
-  src/utils/             IndexedDB offline stock queue & localization helpers
-  src/pages/             Vendor workspace, Customer ordering & Tomorrow's list
-  tests/                 Node unit tests (`npm test`, 4 tests)
+agent_service/
+  main.py                 Async FastAPI service with SSE copilot, Turso/SQL health check & /mcp mount
   Dockerfile
-.github/workflows/ci.yml CI workflow for backend tests, wsgi check & frontend build
-docker-compose.yml       wires Postgres + backend + frontend together
+data_pipelines/
+  pyspark_etl.py          PySpark batch ETL (windowed rolling sales/wastage) + pure-Python fallback
+frontend/                 React (Vite + PWA + Capacitor Android) app
+  capacitor.config.json   Capacitor config (com.veggievendor.app / Veggie Vendor)
+  android/                Generated Android native project
+  src/context/            AuthContext + LanguageContext (EN / தமிழ் / हिन्दी)
+  src/utils/              IndexedDB offline stock queue & localization helpers
+  src/pages/              Vendor workspace, Customer ordering & Tomorrow's list
+  tests/                  Node unit tests (`npm test`)
+  Dockerfile
+.github/workflows/ci.yml  CI workflow for backend tests, wsgi check & frontend build
+docker-compose.yml        Local PostgreSQL (pgvector) + backend + agent_service + frontend stack
 ```
 
-## Run locally (no Docker)
+---
+
+## Configuration (`.env`)
+
+Copy `.env.example` to `.env` for local development. `.env` is ignored by Git and should never be committed.
+
+- **Local SQLite only (zero cloud setup):**
+  ```env
+  DATABASE_URL=sqlite:///veggie_app.db
+  JWT_SECRET_KEY=replace-with-a-long-random-secret
+  CORS_ORIGINS=http://localhost:5173
+  VITE_API_BASE=/api
+  ```
+- **Cloud Hybrid Mode (Turso + MongoDB Atlas):**
+  ```env
+  DATABASE_URL=libsql://your-db-your-org.turso.io
+  TURSO_AUTH_TOKEN=your-turso-database-token
+  MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/
+  MONGODB_DB=veggie_vendor
+  JWT_SECRET_KEY=replace-with-a-long-random-secret
+  CORS_ORIGINS=http://localhost:5173
+  VITE_API_BASE=/api
+  ```
+
+> **Note:** When `MONGODB_URI` is set (outside unit tests), `users`, `buyers`, and `vendors` are stored in MongoDB Atlas and mirrored lightly into Turso for relational joins, while all stock, profit/loss, orders, demand requests, and transactions are saved in Turso.
+
+---
+
+## Run Locally (No Docker)
 
 ### Quick start (using existing `backend/venv`)
 
@@ -44,13 +118,18 @@ cd backend
 python app.py
 ```
 
-Start the frontend in a second PowerShell terminal:
+*(Optional)* Start the FastAPI + MCP Agent Service in another terminal:
+```powershell
+cd agent_service
+..\backend\venv\Scripts\uvicorn.exe main:app --host 127.0.0.1 --port 8000
+```
+
+Start the frontend in a separate PowerShell terminal:
 ```powershell
 cd frontend
 npm run dev   # or: npm start
 ```
-Open `http://localhost:5173/`. Vite proxies `/api` requests to the local
-backend at `127.0.0.1:5000`.
+Open `http://localhost:5173/`. Vite proxies `/api` to `127.0.0.1:5000` and `/agent` + `/mcp` to `127.0.0.1:8000`.
 
 ### First-time setup (fresh clone)
 
@@ -82,48 +161,48 @@ npm run build
 npm run preview -- --port 5173
 ```
 
-Direct local runs generate a temporary JWT key automatically, so no additional
-configuration is required to try the app. Sessions expire when the backend
-restarts. To keep sessions across restarts, create a root `.env` from
-`.env.example`, replace its `JWT_SECRET_KEY` placeholder with a private local
-secret, and save it. The backend loads this file automatically; `.env` is
-ignored by Git and should never be committed.
+The backend runs at `http://127.0.0.1:5000` with Swagger docs at `http://127.0.0.1:5000/api/docs/`. On an empty database, migrations run automatically and seed a small demo catalog (demo vendor `9840000001` / `vendorpass`; demo customer `9840000002` / `buyerpass`).
 
-The backend is available at `http://127.0.0.1:5000`; API documentation is at
-`http://127.0.0.1:5000/api/docs/`. On an empty database, the app runs migrations
-and creates a small demo catalog automatically. For the larger sample dataset,
-see the seed warning below.
+> **Warning:** `python seed.py` drops and recreates all database tables before inserting sample vendors, buyers, and sales. Run it only against a disposable local database — do not run it against data you need to keep.
 
-The built-in demo account credentials are intended for local development
-only: vendor `9840000001` / `vendorpass`; customer `9840000002` / `buyerpass`.
+---
 
-> **Warning:** `python seed.py` drops and recreates all database tables before
-> inserting sample vendors, buyers, and sales. Run it only against a disposable
-> local database. Do not run it against data you need to keep.
-
-## Run it with Docker (Postgres instead of SQLite)
+## Run with Docker (PostgreSQL + pgvector)
 
 ```bash
 docker compose up --build
 ```
-This starts Postgres, boots Gunicorn via `wsgi.py` (which runs migrations and
-populates the initial demo catalog if empty), and serves the built frontend. To
-populate the database with the larger 30-day sample dataset on a fresh setup,
-run the seed command once. It is destructive if the database already contains
-data.
+This starts `pgvector/pgvector:pg16`, boots Gunicorn via `wsgi.py`, starts `agent_service` on `:8000`, and serves the built frontend on `:5173`. To populate the 30-day sample dataset on a fresh setup:
 
 ```bash
 docker compose exec backend python seed.py
 ```
 
-## Run the tests
+---
 
-Backend (`21` tests):
+## Mobile App Build (PWA & Capacitor Android)
+
+- **PWA:** Built-in via `vite-plugin-pwa` (`manifest.webmanifest` + Workbox offline caching + IndexedDB stock queue). Once hosted over HTTPS, users can install it directly from Chrome/Safari.
+- **Android (Capacitor + FCM Push Notifications):**
+  1. Copy your Firebase Android config into [frontend/android/app/google-services.json](frontend/android/app/google-services.json) (e.g., from `E:\google-services\google-services.json`), and set `FIREBASE_SERVICE_ACCOUNT_JSON` on the backend to send push alerts.
+  2. Build and sync Android:
+  ```powershell
+  cd frontend
+  npm run build
+  npx cap sync android
+  npx cap open android   # Build APK/AAB in Android Studio (point VITE_API_BASE to your live HTTPS backend)
+  ```
+
+---
+
+## Run the Tests
+
+Backend (`26` tests total — `25` pass directly on Windows Python 3.14; see note below):
 ```powershell
 cd backend
-pip install -r requirements.txt
-pytest tests/ -v
+.\venv\Scripts\python.exe -m pytest tests/ -v
 ```
+*(Note: on Windows with Python 3.14 + `aiosqlite 0.22.1`, `test_alembic_and_fastapi_agent_service_mcp_scheduler_and_etl` can hang on `aiosqlite.connect(":memory:")`; exclude it locally with `-k "not test_alembic_and_fastapi_agent_service_mcp_scheduler_and_etl"` if needed. In CI on Linux Python 3.12 all 26 tests run.)*
 
 Frontend (`4` unit tests + production build):
 ```powershell
@@ -132,65 +211,20 @@ npm test
 npm run build
 ```
 
-## Try the fuzzy product matcher
+---
+
+## Try the Fuzzy Product Matcher
 
 ```bash
 curl -X POST http://127.0.0.1:5000/api/match-products \
   -H "Content-Type: application/json" \
   -d '{"text":"thakkali 2kg, konjam vengayam, தக்காளி 1kg, प्याज"}'
 ```
-`product_matcher.py` matches English names, Latin-script transliterations in
-`common_spellings` (like `"thakkali"` → Tomato), and native Tamil/Hindi Unicode
-names (`name_ta`, `name_hi`), while extracting numeric `quantity_hint` values.
 
-## Optional LLM for the Market Assistant & Tier-3 Text-to-SQL
+## Optional LLM Providers
 
-By default, `POST /api/vendors/<id>/assistant` answers questions deterministically
-from live profit, 7-day wastage, anomaly detection, Hybrid RAG, and Text-to-SQL tools.
-To enable live generative synthesis and LLM-backed Tier-3 Text-to-SQL:
-
-**Option 1 — Google Gemini free tier (recommended):**
-```env
-GEMINI_API_KEY=your-google-ai-studio-key
-GEMINI_MODEL=gemini-2.5-flash
-```
-
-**Option 2 — Local Ollama (matching `config.yaml`):**
-```bash
-OLLAMA_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=qwen2.5-coder:3b
-```
-
-## Persistent Photo Storage (Cloudflare R2 / AWS S3)
-
-By default, uploaded produce photos are saved to `UPLOAD_DIR` (`instance/uploads/`). For ephemeral cloud hosts like Render, set these environment variables (see `.env.example`) to store photos in **Cloudflare R2**:
-
-```env
-R2_BUCKET=your-r2-bucket-name
-R2_ACCOUNT_ID=your-cloudflare-account-id
-R2_PUBLIC_URL=https://pub-xxxxxxxxxxxxxxxx.r2.dev
-R2_ACCESS_KEY_ID=your-r2-access-key-id
-R2_SECRET_ACCESS_KEY=your-r2-secret-access-key
-S3_PREFIX=veggie-photos
-```
-
-If `R2_PUBLIC_URL` is omitted for a private R2 bucket, the backend serves uploaded images via `/api/uploads/cloud/<key>`.
-
-## Android APK (Capacitor + GitHub Actions)
-
-`.github/workflows/android-apk.yml` automatically builds `frontend/` with `VITE_API_BASE=https://veggie-vendor-app.onrender.com/api`, syncs Capacitor (`frontend/android`), compiles `veggie-vendor.apk`, and publishes it to the `apk-latest` GitHub Release.
-Make sure your Render backend's `CORS_ORIGINS` includes `https://localhost,http://localhost` so the Capacitor WebView can call the API.
-
-## What's implemented vs. future enhancements
-
-**Working:**
-- Account registration/sign-in, shared Auth context, role-scoped vendor and customer workspaces
-- Bilingual UI (`EN / தமிழ் / हिन्दी`) and Unicode + transliteration fuzzy product matching
-- Vendor catalog management (pricing, stock tracking, availability toggles), order lifecycle (`pending` → `accepted` → `fulfilled` / `cancelled`) with automatic stock deduction and `DailyStock` / `Transaction` sync
-- Daily P&L summary, copy-previous-day stock shortcut, and offline-first `IndexedDB` stock sync queue
-- Customer pickup/delivery ordering, nearby GPS vendor discovery, UPI pay deep links (`upi://pay`), WhatsApp order sharing (`wa.me`), voice-to-list input (Web Speech API), and "Tomorrow's list" pre-orders
-- Scannable vendor cart QR codes (`/api/vendors/<id>/qr.svg`), persistent produce photo uploads (`/api/vendors/<id>/photos` with local disk, Cloudflare R2, or AWS S3 storage), idempotent schema migrations, optional pagination, de-duplicated procurement forecasting (heuristic + pure-Python Ridge ML), Market Assistant Q&A, Swagger docs, CI workflow, and backend/frontend test suites
-
-**Future enhancements:**
-- External WhatsApp Business webhook integration and push notifications
-- Databricks / PySpark batch analytics pipeline
+By default, `POST /api/vendors/<id>/assistant` answers deterministically from live profit, 7-day wastage, anomaly detection, Hybrid RAG, and Text-to-SQL tools. To enable generative synthesis and Tier-3 Text-to-SQL, set one of:
+- **Google Gemini:** `GEMINI_API_KEY` + `GEMINI_MODEL=gemini-2.5-flash`
+- **Local Ollama:** `OLLAMA_URL=http://127.0.0.1:11434` + `OLLAMA_MODEL=qwen2.5-coder:3b` (matching [config.yaml](config.yaml))
+- **AWS Bedrock:** `BEDROCK_MODEL_ID` + AWS credentials
+- **OpenAI-compatible:** `OPENAI_API_KEY` + `OPENAI_MODEL`

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState } from "react";
-import { LANGUAGES, getLocalizedName } from "../utils/localization.js";
+import { LANGUAGES, getLocalizedName, translate } from "../utils/localization.js";
 
 export { LANGUAGES, getLocalizedName };
 
@@ -17,8 +17,12 @@ export function LanguageProvider({ children }) {
     }
   }
 
+  function t(key, vars) {
+    return translate(lang, key, vars);
+  }
+
   return (
-    <LanguageContext.Provider value={{ lang, setLang }}>
+    <LanguageContext.Provider value={{ lang, setLang, t }}>
       {children}
     </LanguageContext.Provider>
   );
@@ -27,7 +31,11 @@ export function LanguageProvider({ children }) {
 export function useLanguage() {
   const ctx = useContext(LanguageContext);
   if (!ctx) {
-    return { lang: "en", setLang: () => {} };
+    return {
+      lang: "en",
+      setLang: () => {},
+      t: (key, vars) => translate("en", key, vars),
+    };
   }
   return ctx;
 }
