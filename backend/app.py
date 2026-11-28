@@ -1,6 +1,9 @@
 import json
+import logging
 import os
 import secrets
+import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -79,6 +82,57 @@ if not app.config["JWT_SECRET_KEY"]:
         )
 
 db.init_app(app)
+
+_LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").strip().upper()
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        stream=sys.stdout,
+        level=getattr(logging, _LOG_LEVEL, logging.INFO),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+app.logger.setLevel(getattr(logging, _LOG_LEVEL, logging.INFO))
+
+
+@app.before_request
+def _log_request_start():
+    g._req_started_at = time.perf_counter()
+
+
+@app.after_request
+def _log_request_end(response):
+    started = getattr(g, "_req_started_at", None)
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 1) if started is not None else -1
+    user = getattr(g, "current_user", None)
+    actor = f"user={user.id}({user.role})" if user is not None else "anon"
+    detail = ""
+    if response.status_code >= 400 and response.is_json and not response.direct_passthrough:
+        payload = response.get_json(silent=True) or {}
+        if isinstance(payload, dict):
+            err = payload.get("error") or ""
+            msg = payload.get("message") or ""
+            detail = f" error={err!r}" + (f" message={msg!r}" if msg else "")
+    level = logging.WARNING if response.status_code >= 400 else logging.INFO
+    app.logger.log(
+        level,
+        "%s %s -> %s (%.1fms) [%s]%s",
+        request.method,
+        request.path,
+        response.status_code,
+        elapsed_ms,
+        actor,
+        detail,
+    )
+    return response
+
+
+@app.errorhandler(Exception)
+def _log_unhandled_exception(exc):
+    from werkzeug.exceptions import HTTPException
+
+    if isinstance(exc, HTTPException):
+        return exc
+    app.logger.exception("Unhandled error on %s %s", request.method, request.path)
+    return jsonify({"error": "internal_server_error"}), 500
 
 
 def seed_demo_data():
