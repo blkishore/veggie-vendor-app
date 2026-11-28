@@ -25,7 +25,7 @@ from eval_harness import run_evaluation_suite
 from langgraph_agent import resume_copilot, run_copilot
 from product_matcher import ProductMatcher
 from qr_svg import render_qr_svg
-from storage import delete_photo_file, save_photo_bytes
+from storage import delete_photo_file, get_photo_bytes, save_photo_bytes
 import mongo_store
 import turso_dbapi
 
@@ -1768,6 +1768,20 @@ def delete_vendor_photo(vendor_id, photo_id):
     db.session.delete(photo)
     db.session.commit()
     return jsonify({"deleted": photo_id})
+
+
+@app.get("/api/uploads/cloud/<path:key>")
+def serve_cloud_photo(key):
+    """Serve a produce image from Cloudflare R2 / S3 when no public bucket URL is configured."""
+    result = get_photo_bytes(key)
+    if result is None:
+        return jsonify({"error": "photo_not_found"}), 404
+    data, content_type = result
+    return Response(
+        data,
+        mimetype=content_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @app.get("/api/uploads/<path:filename>")

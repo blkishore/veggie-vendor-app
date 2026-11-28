@@ -161,6 +161,21 @@ OLLAMA_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen2.5-coder:3b
 ```
 
+## Persistent Photo Storage (Cloudflare R2 / AWS S3)
+
+By default, uploaded produce photos are saved to `UPLOAD_DIR` (`instance/uploads/`). For ephemeral cloud hosts like Render, set these environment variables (see `.env.example`) to store photos in **Cloudflare R2**:
+
+```env
+R2_BUCKET=your-r2-bucket-name
+R2_ACCOUNT_ID=your-cloudflare-account-id
+R2_PUBLIC_URL=https://pub-xxxxxxxxxxxxxxxx.r2.dev
+R2_ACCESS_KEY_ID=your-r2-access-key-id
+R2_SECRET_ACCESS_KEY=your-r2-secret-access-key
+S3_PREFIX=veggie-photos
+```
+
+If `R2_PUBLIC_URL` is omitted for a private R2 bucket, the backend serves uploaded images via `/api/uploads/cloud/<key>`.
+
 ## What's implemented vs. future enhancements
 
 **Working:**
@@ -169,9 +184,8 @@ OLLAMA_MODEL=qwen2.5-coder:3b
 - Vendor catalog management (pricing, stock tracking, availability toggles), order lifecycle (`pending` → `accepted` → `fulfilled` / `cancelled`) with automatic stock deduction and `DailyStock` / `Transaction` sync
 - Daily P&L summary, copy-previous-day stock shortcut, and offline-first `IndexedDB` stock sync queue
 - Customer pickup/delivery ordering, nearby GPS vendor discovery, UPI pay deep links (`upi://pay`), WhatsApp order sharing (`wa.me`), voice-to-list input (Web Speech API), and "Tomorrow's list" pre-orders
-- Scannable vendor cart QR codes (`/api/vendors/<id>/qr.svg`), persistent produce photo uploads (`/api/vendors/<id>/photos`), idempotent schema migrations, optional pagination, de-duplicated procurement forecasting (heuristic + pure-Python Ridge ML), Market Assistant Q&A, Swagger docs, CI workflow, and backend/frontend test suites
+- Scannable vendor cart QR codes (`/api/vendors/<id>/qr.svg`), persistent produce photo uploads (`/api/vendors/<id>/photos` with local disk, Cloudflare R2, or AWS S3 storage), idempotent schema migrations, optional pagination, de-duplicated procurement forecasting (heuristic + pure-Python Ridge ML), Market Assistant Q&A, Swagger docs, CI workflow, and backend/frontend test suites
 
 **Future enhancements:**
 - External WhatsApp Business webhook integration and push notifications
-- S3 cloud object storage adapter for multi-instance photo hosting (currently saves to local `UPLOAD_DIR`)
 - Databricks / PySpark batch analytics pipeline
