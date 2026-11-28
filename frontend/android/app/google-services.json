@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "118788059349",
+    "project_id": "veggie-vendor-d271e",
+    "storage_bucket": "veggie-vendor-d271e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:118788059349:android:7deb5915bbca76c6eeb25c",
+        "android_client_info": {
+          "package_name": "com.veggievendor.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpHmMpavWraePKjz7iv8VnD3Fi59aYBl4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
