@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { api, todayISO } from "../api.js";
+import InfoHint from "./InfoHint.jsx";
 import SpeechControls, { useSpeechSettings } from "./SpeechControls.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import { startVoiceCapture } from "../utils/voice.js";
@@ -132,8 +133,9 @@ export default function VendorCatalogChatCard({
   return (
     <section className="card" aria-labelledby={compact ? "vendor-quick-chat-heading" : "vendor-chat-heading"}>
       <div className="section-title-row" style={{ marginBottom: "6px" }}>
-        <h4 id={compact ? "vendor-quick-chat-heading" : "vendor-chat-heading"}>
-          💬 {t("chat.vendorTitle")}
+        <h4 id={compact ? "vendor-quick-chat-heading" : "vendor-chat-heading"} className="heading-with-hint">
+          <span>💬 {t("chat.vendorTitle")}</span>
+          <InfoHint title={t("chat.vendorTitle")} text={t("hint.vendorChat")} />
         </h4>
         <label className="checkbox-row" style={{ margin: 0, fontSize: "12.5px" }}>
           <input

@@ -358,3 +358,42 @@ def test_per_vendor_order_number_and_web_tracking_page(app, client, seeded):
     # JSON /api/track/<code> also includes vendor_order_number == 1
     api_track = client.get(f"/api/track/{o2['tracking_code']}").get_json()
     assert api_track["vendor_order_number"] == 1
+
+
+def test_vision_scan_accepts_heic_or_extensionless_mobile_upload(client, seeded, monkeypatch):
+    import io
+    import app as app_module
+
+    vendor_headers = _login(client, "9000000000", "vendorpass")
+    monkeypatch.setattr(app_module, "is_vision_enabled", lambda: True)
+    monkeypatch.setattr(
+        app_module,
+        "scan_produce_or_bill_image",
+        lambda image_bytes, mime_type="image/jpeg", mode="auto", existing_products=None, vendor_catalog=None: {
+            "detected_type": "produce_photo",
+            "summary": "Detected Tomato 5 kg.",
+            "provider": "gemini",
+            "model": "gemini-2.5-flash",
+            "items": [
+                {
+                    "name": "Tomato",
+                    "unit": "kg",
+                    "quantity": 5.0,
+                    "stock": 5.0,
+                    "price": 40.0,
+                    "unit_cost": 25.0,
+                }
+            ],
+        },
+    )
+
+    resp = client.post(
+        f"/api/vendors/{seeded['vendor_id']}/vision-scan",
+        headers=vendor_headers,
+        data={"file": (io.BytesIO(b"\xff\xd8\xff\xe0fake"), "camera_10001.heic", "image/heic"), "mode": "auto"},
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert len(body["items"]) == 1
+    assert body["items"][0]["name"] == "Tomato"

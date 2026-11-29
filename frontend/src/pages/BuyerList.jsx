@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, formatINR, todayISO } from "../api.js";
+import InfoHint from "../components/InfoHint.jsx";
 import OrderPointMap from "../components/OrderPointMap.jsx";
 import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
 import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.jsx";
 import SupportFeedbackPanel from "../components/SupportFeedbackPanel.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
-import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
+import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import { startVoiceCapture } from "../utils/voice.js";
 
 export default function BuyerList({ vendorId, buyerId, buyerName }) {
@@ -168,7 +169,19 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
     setError(null);
     setQuantities((previous) => {
       const current = previous[productId] || 0;
-      let next = Math.max(0, Math.round((current + delta * step) * 10) / 10);
+      let next = Math.max(0, Math.round((current + delta * step) * 100) / 100);
+      if (maxStock && maxStock > 0) {
+        next = Math.min(next, maxStock);
+      }
+      return { ...previous, [productId]: next };
+    });
+  }
+
+  function setWeightQuantity(productId, weightKg, maxStock) {
+    setError(null);
+    setQuantities((previous) => {
+      const current = previous[productId] || 0;
+      let next = Math.abs(current - weightKg) < 0.001 ? 0 : weightKg;
       if (maxStock && maxStock > 0) {
         next = Math.min(next, maxStock);
       }
@@ -556,6 +569,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
         >
           💬 {t("nav.support")}
         </button>
+        <InfoHint title={t("customer.heading")} text={t("hint.customerModes")} />
       </div>
 
       {error && <div className="status-message error" role="alert">{error}</div>}
@@ -667,7 +681,10 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
               <section className="card" aria-labelledby="produce-heading">
                 <div className="section-title-row">
                   <div>
-                    <h3 id="produce-heading">{t("customer.availableProduce")}</h3>
+                    <h3 id="produce-heading" className="heading-with-hint">
+                      <span>{t("customer.availableProduce")}</span>
+                      <InfoHint title={t("customer.availableProduce")} text={t("hint.customerWeight")} />
+                    </h3>
                     <span className="small-note">{t("customer.chooseQuantities")}</span>
                   </div>
                 </div>
@@ -683,7 +700,8 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                   <div className="product-grid">
                     {products.map((product) => {
                       const quantity = quantities[product.product_id] || 0;
-                      const step = product.unit === "kg" ? 0.5 : 1;
+                      const isKg = (product.unit || "kg") === "kg";
+                      const step = isKg ? 0.25 : 1;
                       const maxStock = product.stock > 0 ? product.stock : null;
                       return (
                         <article key={product.product_id} className="product-card">
@@ -706,6 +724,29 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                               </div>
                             )}
                           </div>
+                          {isKg && (
+                            <div className="weight-chips" role="group" aria-label={t("hint.customerWeight")}>
+                              {[
+                                [0.25, "250g"],
+                                [0.5, "500g"],
+                                [1, "1kg"],
+                              ].map(([wVal, wLabel]) => {
+                                const activeChip = Math.abs(quantity - wVal) < 0.001;
+                                const overStock = maxStock !== null && wVal > maxStock;
+                                return (
+                                  <button
+                                    key={wLabel}
+                                    type="button"
+                                    className={`weight-chip${activeChip ? " active" : ""}`}
+                                    disabled={sending || overStock}
+                                    onClick={() => setWeightQuantity(product.product_id, wVal, maxStock)}
+                                  >
+                                    {wLabel}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                           <div className="quantity-controls">
                             <button
                               className="ghost small"
@@ -717,7 +758,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                               −
                             </button>
                             <span className="quantity-value" aria-live="polite">
-                              {quantity} {quantity > 0 ? product.unit : ""}
+                              {quantity > 0 ? formatQuantityUnit(quantity, product.unit) : "0"}
                             </span>
                             <button
                               className="ghost small"
@@ -766,7 +807,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                         return (
                           <div className="order-summary-line" key={productId}>
                             <span>{getLocalizedName(product, lang) || "Produce"}</span>
-                            <strong>{quantity} {product?.unit}</strong>
+                            <strong>{formatQuantityUnit(quantity, product?.unit)}</strong>
                           </div>
                         );
                       })}

@@ -2111,18 +2111,35 @@ def vendor_vision_scan(vendor_id):
         uploaded = request.files["file"]
         mode = (request.form.get("mode") or "auto").strip().lower()
         save_photo = str(request.form.get("save_photo", "true")).strip().lower() not in {"0", "false", "no"}
-        orig_name = secure_filename(uploaded.filename)
+        orig_name = secure_filename(uploaded.filename or "photo.jpg")
         ext = os.path.splitext(orig_name)[1].lower()
-        if ext not in ALLOWED_IMAGE_EXTENSIONS:
-            return jsonify({"error": "unsupported_image_type", "message": "Use JPG, PNG, or WEBP images"}), 400
+        raw_mime = (uploaded.mimetype or "").strip().lower()
+        ext_map = {
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/png": ".png",
+            "image/webp": ".webp",
+            "image/heic": ".heic",
+            "image/heif": ".heif",
+        }
+        vision_exts = ALLOWED_IMAGE_EXTENSIONS | {".heic", ".heif", ".jfif", ".bmp"}
+        if not ext and raw_mime in ext_map:
+            ext = ext_map[raw_mime]
+        elif not ext and (not raw_mime or raw_mime.startswith("image/") or raw_mime == "application/octet-stream"):
+            ext = ".jpg"
+        if ext not in vision_exts:
+            return jsonify({"error": "unsupported_image_type", "message": "Use JPG, PNG, WEBP, or phone camera images"}), 400
         image_bytes = uploaded.read()
         if not image_bytes:
             return jsonify({"error": "empty_file"}), 400
         if len(image_bytes) > MAX_UPLOAD_BYTES:
             return jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400
-        mime_type = uploaded.mimetype or "image/jpeg"
+        mime_type = raw_mime if raw_mime.startswith("image/") else (
+            "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+        )
         if save_photo:
-            stored_name = f"vision_{vendor_id}_{uuid4().hex[:12]}{ext}"
+            save_ext = ext if ext in ALLOWED_IMAGE_EXTENSIONS else ".jpg"
+            stored_name = f"vision_{vendor_id}_{uuid4().hex[:12]}{save_ext}"
             scanned_image_url, _local_name = save_photo_bytes(
                 image_bytes,
                 stored_name,

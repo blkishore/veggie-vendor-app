@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, formatINR } from "../api.js";
+import InfoHint from "../components/InfoHint.jsx";
 import VendorCatalogChatCard from "../components/VendorCatalogChatCard.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import {
@@ -29,9 +30,11 @@ export default function VendorOverview({
   const { lang, t } = useLanguage();
   const [form, setForm] = useState(emptyForm);
   const [savingStock, setSavingStock] = useState(false);
-  const [editingRowId, setEditingRowId] = useState(null);
-  const [rowDraft, setRowDraft] = useState({ purchased_qty: "", unit_cost: "", sold_qty: "", unit_price: "" });
+  const [rowEdits, setRowEdits] = useState({});
   const [savingRowId, setSavingRowId] = useState(null);
+  const [autoSaveMsg, setAutoSaveMsg] = useState(null);
+  const rowTimersRef = useRef({});
+  const dirtyRowsRef = useRef({});
   const [copyingPrev, setCopyingPrev] = useState(false);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncingOffline, setSyncingOffline] = useState(false);
@@ -205,39 +208,86 @@ export default function VendorOverview({
     }
   }
 
-  function startEditSummaryRow(item) {
-    setEditingRowId(item.product_id);
-    setRowDraft({
-      purchased_qty: String(item.purchased_qty ?? 0),
-      unit_cost: String(item.unit_cost ?? 0),
-      sold_qty: String(item.sold_qty ?? 0),
-      unit_price: String(item.unit_price ?? 0),
+  useEffect(() => {
+    if (!summary?.items) return;
+    setRowEdits((prev) => {
+      const next = { ...prev };
+      for (const item of summary.items) {
+        const pid = item.product_id;
+        if (!dirtyRowsRef.current[pid]) {
+          next[pid] = {
+            purchased_qty: String(item.purchased_qty ?? 0),
+            unit_cost: String(item.unit_cost ?? 0),
+            sold_qty: String(item.sold_qty ?? 0),
+            unit_price: String(item.unit_price ?? 0),
+          };
+        }
+      }
+      return next;
     });
-    setError(null);
-    setNotice(null);
-  }
+  }, [summary]);
 
-  async function saveSummaryRow(item) {
-    setSavingRowId(item.product_id);
+  useEffect(() => {
+    const timers = rowTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((id) => clearTimeout(id));
+    };
+  }, []);
+
+  async function commitAutoRow(item, draft) {
+    const pid = item.product_id;
+    if (rowTimersRef.current[pid]) {
+      clearTimeout(rowTimersRef.current[pid]);
+      delete rowTimersRef.current[pid];
+    }
+    delete dirtyRowsRef.current[pid];
+    setSavingRowId(pid);
     setError(null);
-    setNotice(null);
     try {
       await api.addStockEntry({
         vendor_id: vendorId,
-        product_id: Number(item.product_id),
+        product_id: Number(pid),
         stock_date: today,
-        purchased_qty: Number(rowDraft.purchased_qty || 0),
-        unit_cost: Number(rowDraft.unit_cost || 0),
-        sold_qty: Number(rowDraft.sold_qty || 0),
-        unit_price: Number(rowDraft.unit_price || 0),
+        purchased_qty: Number(draft.purchased_qty || 0),
+        unit_cost: Number(draft.unit_cost || 0),
+        sold_qty: Number(draft.sold_qty || 0),
+        unit_price: Number(draft.unit_price || 0),
       });
-      setEditingRowId(null);
-      setNotice(t("overview.rowSaved", { name: getLocalizedName(item, lang) }));
+      setAutoSaveMsg(t("overview.autoSavedBadge"));
       await onRefresh();
     } catch (err) {
       setError(err.message);
     } finally {
       setSavingRowId(null);
+    }
+  }
+
+  function handleAutoRowChange(item, field, value) {
+    const pid = item.product_id;
+    const base = rowEdits[pid] || {
+      purchased_qty: String(item.purchased_qty ?? 0),
+      unit_cost: String(item.unit_cost ?? 0),
+      sold_qty: String(item.sold_qty ?? 0),
+      unit_price: String(item.unit_price ?? 0),
+    };
+    const nextDraft = { ...base, [field]: value };
+    dirtyRowsRef.current[pid] = true;
+    setAutoSaveMsg(t("overview.saving"));
+    setRowEdits((prev) => ({ ...prev, [pid]: nextDraft }));
+    if (rowTimersRef.current[pid]) {
+      clearTimeout(rowTimersRef.current[pid]);
+    }
+    rowTimersRef.current[pid] = setTimeout(() => {
+      commitAutoRow(item, nextDraft);
+    }, 650);
+  }
+
+  function handleAutoRowBlur(item) {
+    const pid = item.product_id;
+    if (!dirtyRowsRef.current[pid]) return;
+    const draft = rowEdits[pid];
+    if (draft) {
+      commitAutoRow(item, draft);
     }
   }
 
@@ -276,14 +326,21 @@ export default function VendorOverview({
       <section className="card" aria-labelledby="daily-summary-heading">
         <div className="section-header">
           <div>
-            <h3 id="daily-summary-heading">{t("overview.heading")}</h3>
+            <div className="heading-with-hint" style={{ marginBottom: "4px" }}>
+              <span className="status-pill confirmed">{t("overview.todayBadge", { date: today })}</span>
+              {autoSaveMsg && <span className="small-note">{autoSaveMsg}</span>}
+            </div>
+            <h3 id="daily-summary-heading" className="heading-with-hint">
+              <span>📅 {t("overview.heading")}</span>
+              <InfoHint title={t("overview.heading")} text={t("hint.overviewToday")} />
+            </h3>
             <span className="small-note">
-              {lastUpdated
-                ? t("overview.lastRefreshed", { time: lastUpdated })
-                : t("overview.todaySalesCosts")}
+              {t("overview.todaySalesCosts")}
+              {lastUpdated ? ` · ${t("overview.lastRefreshed", { time: lastUpdated })}` : ""}
             </span>
           </div>
           <button className="ghost" type="button" onClick={onRefresh} disabled={loading}>
+            {loading && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
             {t("common.refresh")}
           </button>
         </div>
@@ -305,7 +362,10 @@ export default function VendorOverview({
                 <div className="value">{formatINR(summary.total_revenue)}</div>
               </div>
               <div className={`card stat${summary.total_profit < 0 ? " negative" : " profit"}`}>
-                <div className="label">{t("overview.profit")}</div>
+                <div className="label heading-with-hint">
+                  <span>{t("overview.profit")}</span>
+                  <InfoHint title={t("overview.profit")} text={t("hint.profit")} />
+                </div>
                 <div className="value">{formatINR(summary.total_profit)}</div>
               </div>
             </div>
@@ -317,116 +377,99 @@ export default function VendorOverview({
                     <tr>
                       <th>{t("overview.colProduct")}</th>
                       <th>{t("overview.colBought")}</th>
-                      <th>{t("overview.colCost")}</th>
+                      <th>
+                        <span className="heading-with-hint">
+                          <span>{t("overview.colCostPerKg")}</span>
+                          <InfoHint title={t("overview.colCostPerKg")} text={t("hint.costPerKg")} />
+                        </span>
+                      </th>
                       <th>{t("overview.colSold")}</th>
-                      <th>{t("overview.colRevenue")}</th>
+                      <th>{t("overview.colSellPerKg")}</th>
                       <th>{t("overview.colUnsold")}</th>
+                      <th>{t("overview.colRevenue")}</th>
                       <th>{t("overview.colProfit")}</th>
-                      <th>{t("overview.colActions")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {summary.items.map((item) => {
-                      const isEditing = editingRowId === item.product_id;
-                      const isSavingRow = savingRowId === item.product_id;
+                      const pid = item.product_id;
+                      const draft = rowEdits[pid] || {
+                        purchased_qty: String(item.purchased_qty ?? 0),
+                        unit_cost: String(item.unit_cost ?? 0),
+                        sold_qty: String(item.sold_qty ?? 0),
+                        unit_price: String(item.unit_price ?? 0),
+                      };
+                      const isSavingRow = savingRowId === pid;
                       return (
-                        <tr key={item.id || item.product_id}>
-                          <td className="product-name">{getLocalizedName(item, lang)}</td>
-                          <td>
-                            {isEditing ? (
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.1"
-                                className="table-inline-input"
-                                aria-label={t("overview.colBought")}
-                                value={rowDraft.purchased_qty}
-                                onChange={(e) => setRowDraft({ ...rowDraft, purchased_qty: e.target.value })}
+                        <tr key={item.id || pid}>
+                          <td className="product-name">
+                            {getLocalizedName(item, lang)}
+                            {isSavingRow && (
+                              <span
+                                className="loading-spinner inline-spinner"
+                                style={{ marginLeft: "6px" }}
+                                aria-hidden="true"
                               />
-                            ) : (
-                              item.purchased_qty
                             )}
                           </td>
                           <td>
-                            {isEditing ? (
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.5"
-                                className="table-inline-input"
-                                aria-label={t("overview.costPerUnit")}
-                                value={rowDraft.unit_cost}
-                                onChange={(e) => setRowDraft({ ...rowDraft, unit_cost: e.target.value })}
-                              />
-                            ) : (
-                              formatINR(item.cost_total)
-                            )}
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.25"
+                              inputMode="decimal"
+                              className="table-inline-input"
+                              aria-label={`${getLocalizedName(item, lang)} ${t("overview.colBought")}`}
+                              value={draft.purchased_qty}
+                              onChange={(e) => handleAutoRowChange(item, "purchased_qty", e.target.value)}
+                              onBlur={() => handleAutoRowBlur(item)}
+                            />
                           </td>
                           <td>
-                            {isEditing ? (
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.1"
-                                className="table-inline-input"
-                                aria-label={t("overview.colSold")}
-                                value={rowDraft.sold_qty}
-                                onChange={(e) => setRowDraft({ ...rowDraft, sold_qty: e.target.value })}
-                              />
-                            ) : (
-                              item.sold_qty
-                            )}
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              inputMode="decimal"
+                              className="table-inline-input"
+                              aria-label={`${getLocalizedName(item, lang)} ${t("overview.colCostPerKg")}`}
+                              value={draft.unit_cost}
+                              onChange={(e) => handleAutoRowChange(item, "unit_cost", e.target.value)}
+                              onBlur={() => handleAutoRowBlur(item)}
+                            />
+                            <div className="small-note" style={{ fontSize: "11px" }}>
+                              {formatINR(item.cost_total)}
+                            </div>
                           </td>
                           <td>
-                            {isEditing ? (
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.5"
-                                className="table-inline-input"
-                                aria-label={t("overview.sellingPrice")}
-                                value={rowDraft.unit_price}
-                                onChange={(e) => setRowDraft({ ...rowDraft, unit_price: e.target.value })}
-                              />
-                            ) : (
-                              formatINR(item.revenue_total)
-                            )}
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.25"
+                              inputMode="decimal"
+                              className="table-inline-input"
+                              aria-label={`${getLocalizedName(item, lang)} ${t("overview.colSold")}`}
+                              value={draft.sold_qty}
+                              onChange={(e) => handleAutoRowChange(item, "sold_qty", e.target.value)}
+                              onBlur={() => handleAutoRowBlur(item)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              inputMode="decimal"
+                              className="table-inline-input"
+                              aria-label={`${getLocalizedName(item, lang)} ${t("overview.colSellPerKg")}`}
+                              value={draft.unit_price}
+                              onChange={(e) => handleAutoRowChange(item, "unit_price", e.target.value)}
+                              onBlur={() => handleAutoRowBlur(item)}
+                            />
                           </td>
                           <td>{item.unsold_qty}</td>
+                          <td>{formatINR(item.revenue_total)}</td>
                           <td>{formatINR(item.profit)}</td>
-                          <td>
-                            {isEditing ? (
-                              <div className="order-actions">
-                                <button
-                                  type="button"
-                                  className="primary chat-speak-btn"
-                                  disabled={isSavingRow}
-                                  onClick={() => saveSummaryRow(item)}
-                                >
-                                  {isSavingRow && (
-                                    <span className="loading-spinner inline-spinner" aria-hidden="true" />
-                                  )}
-                                  {isSavingRow ? t("overview.saving") : t("common.save")}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="ghost chat-speak-btn"
-                                  disabled={isSavingRow}
-                                  onClick={() => setEditingRowId(null)}
-                                >
-                                  {t("common.cancel")}
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                className="ghost chat-speak-btn"
-                                onClick={() => startEditSummaryRow(item)}
-                              >
-                                {t("common.edit")}
-                              </button>
-                            )}
-                          </td>
                         </tr>
                       );
                     })}
@@ -443,18 +486,24 @@ export default function VendorOverview({
       <section className="card" aria-labelledby="stock-entry-heading">
         <div className="section-title-row">
           <div>
-            <h3 id="stock-entry-heading">{t("overview.stockHeading")}</h3>
+            <h3 id="stock-entry-heading" className="heading-with-hint">
+              <span>{t("overview.stockHeading")}</span>
+              <InfoHint title={t("overview.stockHeading")} text={t("hint.costPerKg")} />
+            </h3>
             <p className="helper-text">{t("overview.stockHelper")}</p>
           </div>
-          <button
-            className="ghost"
-            type="button"
-            onClick={handleCopyPrevious}
-            disabled={copyingPrev || loading}
-          >
-            {copyingPrev && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
-            {copyingPrev ? t("overview.copying") : t("overview.copyYesterday")}
-          </button>
+          <div className="order-actions">
+            <button
+              className="ghost"
+              type="button"
+              onClick={handleCopyPrevious}
+              disabled={copyingPrev || loading}
+            >
+              {copyingPrev && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
+              {copyingPrev ? t("overview.copying") : t("overview.copyYesterday")}
+            </button>
+            <InfoHint title={t("overview.copyYesterday")} text={t("hint.copyYesterday")} />
+          </div>
         </div>
         {error && <div className="status-message error" role="alert">{error}</div>}
         {notice && <div className="status-message success" role="status">{notice}</div>}
@@ -503,7 +552,10 @@ export default function VendorOverview({
               />
             </div>
             <div className="field">
-              <label htmlFor="stock-cost">{t("overview.costPerUnit")}</label>
+              <label htmlFor="stock-cost" className="heading-with-hint">
+                <span>{t("overview.costPerUnit")}</span>
+                <InfoHint title={t("overview.costPerUnit")} text={t("hint.costPerKg")} />
+              </label>
               <input
                 id="stock-cost"
                 type="number"
@@ -554,7 +606,10 @@ export default function VendorOverview({
       <section className="card" aria-labelledby="procurement-heading">
         <div className="section-title-row">
           <div>
-            <h3 id="procurement-heading">{t("overview.procurementHeading")}</h3>
+            <h3 id="procurement-heading" className="heading-with-hint">
+              <span>{t("overview.procurementHeading")}</span>
+              <InfoHint title={t("overview.procurementHeading")} text={t("hint.procurement")} />
+            </h3>
             <p className="helper-text">{t("overview.procurementHelper")}</p>
           </div>
         </div>
@@ -602,7 +657,10 @@ export default function VendorOverview({
       <section className="card" aria-labelledby="assistant-heading">
         <div className="section-title-row">
           <div>
-            <h3 id="assistant-heading">{t("overview.assistantHeading")}</h3>
+            <h3 id="assistant-heading" className="heading-with-hint">
+              <span>{t("overview.assistantHeading")}</span>
+              <InfoHint title={t("overview.assistantHeading")} text={t("hint.copilot")} />
+            </h3>
             <p className="helper-text">{t("overview.assistantHelper")}</p>
           </div>
           <button className="ghost" type="button" onClick={handleRunEval} disabled={loadingEval}>

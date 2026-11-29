@@ -1,7 +1,7 @@
 import { createContext, useContext, useState } from "react";
-import { LANGUAGES, getLocalizedName, translate } from "../utils/localization.js";
+import { LANGUAGES, formatQuantityUnit, getLocalizedName, translate } from "../utils/localization.js";
 
-export { LANGUAGES, getLocalizedName };
+export { LANGUAGES, formatQuantityUnit, getLocalizedName };
 
 const LanguageContext = createContext(null);
 

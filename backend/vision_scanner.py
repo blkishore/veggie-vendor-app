@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -37,8 +38,10 @@ def _call_gemini_vision(image_bytes: bytes, mime_type: str, mode: str) -> tuple[
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("vision_unavailable")
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    primary_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    candidate_models = [primary_model]
+    if primary_model != "gemini-2.0-flash":
+        candidate_models.append("gemini-2.0-flash")
 
     mode_hint = {
         "bill": "This image is likely a wholesale mandi bill/receipt (handwritten or printed, in English, Tamil, Hindi, or Tanglish).",
@@ -56,47 +59,67 @@ def _call_gemini_vision(image_bytes: bytes, mime_type: str, mode: str) -> tuple[
         '{"detected_type":"produce_photo"|"mandi_bill"|"rate_board","summary":"short summary","items":[{"name":"Tomato","unit":"kg","quantity":10,"unit_cost":28,"selling_price":40,"confidence":0.92}]}'
     )
 
-    body = json.dumps({
-        "system_instruction": {"parts": [{"text": system_prompt}]},
-        "contents": [
-            {
-                "role": "user",
-                "parts": [
-                    {
-                        "inline_data": {
-                            "mime_type": mime_type or "image/jpeg",
-                            "data": base64.b64encode(image_bytes).decode("ascii"),
-                        }
-                    },
-                    {"text": "Extract the produce items, units, quantities, costs, and prices as JSON."},
-                ],
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.1,
-            "maxOutputTokens": 900,
-            "responseMimeType": "application/json",
-        },
-    }).encode("utf-8")
+    clean_mime = mime_type if (mime_type or "").startswith("image/") else "image/jpeg"
+    b64_img = base64.b64encode(image_bytes).decode("ascii")
+    last_error: Exception | None = None
 
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
-    candidates = payload.get("candidates") or []
-    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-    text = "".join(p.get("text", "") for p in parts).strip()
-    parsed = _extract_json_object(text)
-    if not parsed:
-        raise ValueError("Could not extract structured produce items from image")
-    return parsed, model
+    for model in candidate_models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        gen_cfg: dict[str, Any] = {
+            "temperature": 0.1,
+            "maxOutputTokens": 2048,
+            "responseMimeType": "application/json",
+        }
+        if "2.5" in model:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+
+        body = json.dumps({
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"inline_data": {"mime_type": clean_mime, "data": b64_img}},
+                        {"text": "Extract the produce items, units, quantities, costs, and prices as JSON."},
+                    ],
+                }
+            ],
+            "generationConfig": gen_cfg,
+        }).encode("utf-8")
+
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=35) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")[:300]
+            last_error = RuntimeError(f"Gemini Vision HTTP {exc.code} ({model}): {err_body or exc.reason}")
+            continue
+        except Exception as exc:
+            last_error = exc
+            continue
+
+        candidates = payload.get("candidates") or []
+        parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+        if not text:
+            text = "".join(p.get("text", "") for p in parts).strip()
+        parsed = _extract_json_object(text)
+        if parsed and isinstance(parsed.get("items"), list):
+            return parsed, model
+        last_error = ValueError("Could not extract structured produce items from image")
+
+    if last_error is not None:
+        raise last_error
+    raise ValueError("Could not extract structured produce items from image")
 
 
 def scan_produce_or_bill_image(

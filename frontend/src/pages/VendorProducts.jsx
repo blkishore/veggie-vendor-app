@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, formatINR } from "../api.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, formatINR, todayISO } from "../api.js";
+import InfoHint from "../components/InfoHint.jsx";
 import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.jsx";
 import VendorCatalogChatCard from "../components/VendorCatalogChatCard.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
@@ -29,6 +30,11 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState(null);
+  const [addingTodayId, setAddingTodayId] = useState(null);
+  const [cardEdits, setCardEdits] = useState({});
+  const [savingCardId, setSavingCardId] = useState(null);
+  const cardTimersRef = useRef({});
+  const dirtyCardsRef = useRef({});
   const [form, setForm] = useState(initialForm);
   const [selectedFile, setSelectedFile] = useState(null);
   const speech = useSpeechSettings(lang);
@@ -231,6 +237,90 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
     setError(null);
   }
 
+  useEffect(() => {
+    setCardEdits((prev) => {
+      const next = { ...prev };
+      for (const item of catalog) {
+        if (!dirtyCardsRef.current[item.id]) {
+          next[item.id] = {
+            price: String(item.price ?? 0),
+            stock: String(item.stock ?? 0),
+          };
+        }
+      }
+      return next;
+    });
+  }, [catalog]);
+
+  useEffect(() => {
+    const timers = cardTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((id) => clearTimeout(id));
+    };
+  }, []);
+
+  async function commitCardEdit(item, draft) {
+    if (cardTimersRef.current[item.id]) {
+      clearTimeout(cardTimersRef.current[item.id]);
+      delete cardTimersRef.current[item.id];
+    }
+    delete dirtyCardsRef.current[item.id];
+    setSavingCardId(item.id);
+    setError(null);
+    try {
+      await api.upsertVendorProduct(vendorId, {
+        product_id: item.product_id,
+        price: Number(draft.price || 0),
+        stock: Number(draft.stock || 0),
+        available: Boolean(item.available),
+      });
+      setNotice(t("overview.autoSavedBadge"));
+      await load();
+      if (onCatalogUpdated) await onCatalogUpdated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingCardId(null);
+    }
+  }
+
+  function handleCardFieldChange(item, field, value) {
+    const base = cardEdits[item.id] || {
+      price: String(item.price ?? 0),
+      stock: String(item.stock ?? 0),
+    };
+    const nextDraft = { ...base, [field]: value };
+    dirtyCardsRef.current[item.id] = true;
+    setCardEdits((prev) => ({ ...prev, [item.id]: nextDraft }));
+    if (cardTimersRef.current[item.id]) clearTimeout(cardTimersRef.current[item.id]);
+    cardTimersRef.current[item.id] = setTimeout(() => {
+      commitCardEdit(item, nextDraft);
+    }, 650);
+  }
+
+  async function handleAddProductToToday(item) {
+    setAddingTodayId(item.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const qty = Number(cardEdits[item.id]?.stock ?? item.stock ?? 0) || 1;
+      const sellPrice = Number(cardEdits[item.id]?.price ?? item.price ?? 0);
+      await api.addStockEntry({
+        vendor_id: vendorId,
+        product_id: item.product_id,
+        stock_date: todayISO(),
+        purchased_qty: qty,
+        unit_price: sellPrice,
+      });
+      setNotice(t("products.addedToday", { name: getLocalizedName(item, lang) }));
+      if (onCatalogUpdated) await onCatalogUpdated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAddingTodayId(null);
+    }
+  }
+
   const unitById = new Map(products.map((p) => [p.id, p.unit]));
   const isAddingNew = form.product_id === NEW_PRODUCT_VALUE || (!loading && products.length === 0);
 
@@ -238,7 +328,10 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
     <div>
       <div className="section-header">
         <div>
-          <h3>{t("products.heading")}</h3>
+          <h3 className="heading-with-hint">
+            <span>🛒 {t("products.heading")}</span>
+            <InfoHint title={t("products.heading")} text={t("hint.productsCatalog")} />
+          </h3>
           <span className="small-note">{t("products.subheading")}</span>
         </div>
       </div>
@@ -262,7 +355,10 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
       <section className="card" aria-labelledby="vendor-vision-heading">
         <div className="section-header" style={{ marginBottom: "8px" }}>
           <div>
-            <h4 id="vendor-vision-heading">📸 {t("vision.title")}</h4>
+            <h4 id="vendor-vision-heading" className="heading-with-hint">
+              <span>📸 {t("vision.title")}</span>
+              <InfoHint title={t("vision.title")} text={t("hint.visionScan")} />
+            </h4>
             <p className="helper-text" style={{ marginBottom: 0 }}>{t("vision.sub")}</p>
           </div>
           <select
@@ -641,6 +737,11 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                 {filteredCatalog.map((item) => {
                   const unit = unitById.get(item.product_id) || item.unit || "unit";
                   const cat = item.category || "vegetable";
+                  const draft = cardEdits[item.id] || {
+                    price: String(item.price ?? 0),
+                    stock: String(item.stock ?? 0),
+                  };
+                  const isCardSaving = savingCardId === item.id;
                   return (
                     <article key={item.id} className="product-card">
                       {item.image_url && (
@@ -652,27 +753,64 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                         />
                       )}
                       <div>
-                        <div className="product-name">{getLocalizedName(item, lang)}</div>
-                        <div className="order-meta">
-                          {t("products.perUnit", { price: formatINR(item.price), unit })}
+                        <div className="product-name heading-with-hint">
+                          <span>{getLocalizedName(item, lang)}</span>
+                          {isCardSaving && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
                         </div>
-                      </div>
-                      <div className="quantity-controls">
-                        <span className="small-note">{t("products.stockValue", { stock: item.stock ?? 0 })}</span>
-                        <div className="order-actions">
+                        <div className="order-actions" style={{ marginTop: "4px" }}>
                           <span className="status-pill">{categoryLabel(cat)}</span>
                           <span className={`status-pill${item.available ? " confirmed" : " cancelled"}`}>
                             {item.available ? t("products.available") : t("products.unavailable")}
                           </span>
                         </div>
                       </div>
+                      <div className="field-row" style={{ marginBottom: 0, gap: "8px" }}>
+                        <label className="field" style={{ gap: "3px" }}>
+                          <span className="small-note">₹ / {unit}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.5"
+                            inputMode="decimal"
+                            className="table-inline-input"
+                            style={{ width: "100%" }}
+                            aria-label={`${getLocalizedName(item, lang)} price`}
+                            value={draft.price}
+                            onChange={(e) => handleCardFieldChange(item, "price", e.target.value)}
+                            onBlur={() => {
+                              if (dirtyCardsRef.current[item.id]) commitCardEdit(item, draft);
+                            }}
+                          />
+                        </label>
+                        <label className="field" style={{ gap: "3px" }}>
+                          <span className="small-note">{t("products.availableStock")} ({unit})</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.25"
+                            inputMode="decimal"
+                            className="table-inline-input"
+                            style={{ width: "100%" }}
+                            aria-label={`${getLocalizedName(item, lang)} stock`}
+                            value={draft.stock}
+                            onChange={(e) => handleCardFieldChange(item, "stock", e.target.value)}
+                            onBlur={() => {
+                              if (dirtyCardsRef.current[item.id]) commitCardEdit(item, draft);
+                            }}
+                          />
+                        </label>
+                      </div>
                       <div className="button-row">
                         <button
                           className="ghost"
                           type="button"
-                          onClick={() => startEdit(item)}
+                          disabled={addingTodayId === item.id}
+                          onClick={() => handleAddProductToToday(item)}
                         >
-                          {t("common.edit")}
+                          {addingTodayId === item.id && (
+                            <span className="loading-spinner inline-spinner" aria-hidden="true" />
+                          )}
+                          {t("products.addToToday")}
                         </button>
                         <button
                           className="ghost"
@@ -684,6 +822,13 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                             <span className="loading-spinner inline-spinner" aria-hidden="true" />
                           )}
                           {item.available ? t("products.pause") : t("products.resume")}
+                        </button>
+                        <button
+                          className="ghost"
+                          type="button"
+                          onClick={() => startEdit(item)}
+                        >
+                          {t("common.edit")}
                         </button>
                       </div>
                     </article>

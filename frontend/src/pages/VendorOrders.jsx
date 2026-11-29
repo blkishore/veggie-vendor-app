@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, formatINR, todayISO } from "../api.js";
 import OrderPointMap from "../components/OrderPointMap.jsx";
 import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
+import InfoHint from "../components/InfoHint.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 
@@ -313,7 +314,10 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
       <section>
         <div className="section-header">
           <div>
-            <h3>{t("orders.heading")}</h3>
+            <h3 className="heading-with-hint">
+              <span>{t("orders.heading")}</span>
+              <InfoHint title={t("orders.heading")} text={t("hint.ordersTabs")} />
+            </h3>
             <span className="small-note">{t("orders.subheading")}</span>
           </div>
           {!loading && <span className="status-pill confirmed">{orders.length} {t("common.total")}</span>}

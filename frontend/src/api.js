@@ -47,11 +47,11 @@ function setAuthToken(token) {
 function getErrorMessage(body, status) {
   const code = body?.error;
   if (code && errorMessages[code]) return errorMessages[code];
+  if (body?.message) return body.message;
   if (status >= 500) return "Something went wrong on our end. Please try again in a moment.";
   if (status === 403) return "You don't have permission to do that.";
   if (status === 401) return "Your session has expired. Please sign in again.";
   if (status === 404) return "We couldn't find what you asked for. Refresh the page and try again.";
-  if (body?.message) return body.message;
   if (typeof code === "string" && code.includes(" ")) return code;
   return "We couldn't complete that request. Check the details and try again.";
 }

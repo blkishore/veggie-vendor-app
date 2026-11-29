@@ -1823,6 +1823,112 @@ label.ghost.camera-trigger {
   flex: 1 1 auto;
 }
 
+.heading-with-hint {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.info-eye-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.info-eye-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid #cfe0d2;
+  border-radius: 50%;
+  background: var(--green-50);
+  color: var(--green-900);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.info-eye-btn:hover {
+  background: var(--green-100);
+}
+
+.info-eye-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 40, 24, 0.34);
+  z-index: 250;
+}
+
+.info-eye-popover {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(360px, calc(100vw - 24px));
+  max-height: 80dvh;
+  overflow-y: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 20px 44px rgba(16, 40, 24, 0.24);
+  z-index: 260;
+  text-align: left;
+  font-weight: 400;
+}
+
+.info-eye-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--green-900);
+  font-size: 15px;
+}
+
+.info-eye-popover-body {
+  margin: 0 0 14px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.info-eye-popover-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weight-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.weight-chip {
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid #d2dfd4;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--green-900);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.weight-chip.active {
+  background: var(--green-900);
+  border-color: var(--green-900);
+  color: #fff;
+}
+
 .inline-spinner {
   width: 14px;
   height: 14px;

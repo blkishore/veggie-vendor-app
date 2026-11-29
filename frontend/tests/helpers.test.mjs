@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { formatINR, todayISO } from "../src/api.js";
-import { getLocalizedName, translate } from "../src/utils/localization.js";
+import { formatQuantityUnit, getLocalizedName, translate } from "../src/utils/localization.js";
 import {
   enqueueStockEntry,
   flushStockQueue,
@@ -119,4 +119,11 @@ test("push notification helpers and vision translations work safely in Node", ()
   assert.equal(translate("en", "orders.tabPending"), "Pending / Active");
   assert.equal(translate("ta", "overview.colActions"), "செயல்கள்");
   assert.equal(translate("hi", "orders.tabCompleted"), "पूर्ण");
+  assert.equal(translate("en", "hint.moreInfo"), "What is this?");
+  assert.equal(translate("ta", "hint.gotIt"), "புரிந்தது");
+  assert.equal(translate("hi", "hint.costPerKg").length > 10, true);
+  assert.equal(formatQuantityUnit(0.25, "kg"), "250g");
+  assert.equal(formatQuantityUnit(0.5, "kg"), "500g");
+  assert.equal(formatQuantityUnit(1.5, "kg"), "1.5 kg");
+  assert.equal(formatQuantityUnit(2, "bunch"), "2 bunch");
 });
