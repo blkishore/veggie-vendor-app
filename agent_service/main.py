@@ -25,12 +25,12 @@ from anomaly_detector import detect_vendor_anomalies  # noqa: E402
 from app import app as flask_app  # noqa: E402
 from eval_harness import run_evaluation_suite  # noqa: E402
 from langgraph_agent import resume_copilot, run_copilot  # noqa: E402
-from mcp_server import create_mcp_server  # noqa: E402
+from mcp_server import create_mcp_server, get_mcp_http_app  # noqa: E402
 from models import Vendor, db  # noqa: E402
 from turso_dbapi import is_turso_url, normalize_turso_http_url  # noqa: E402
 
 mcp_server = create_mcp_server(flask_app)
-mcp_http_app = mcp_server.streamable_http_app()
+mcp_http_app = get_mcp_http_app(mcp_server)
 
 
 def _async_db_url() -> str | None:
@@ -167,11 +167,16 @@ async def ask_agent(req: AskRequest, authorization: str | None = Header(default=
 async def resume_agent(req: ResumeRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _verify_vendor_jwt(authorization, req.vendor_id)
     with flask_app.app_context():
-        return await asyncio.to_thread(
-            resume_copilot,
-            req.thread_id,
-            {"approved": req.approved, "token_paid": req.token_paid},
-        )
+        try:
+            return await asyncio.to_thread(
+                resume_copilot,
+                req.thread_id,
+                {"approved": req.approved, "token_paid": req.token_paid},
+                None,
+                req.vendor_id,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail="forbidden") from exc
 
 
 @app.post("/agent/stream")

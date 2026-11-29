@@ -82,6 +82,12 @@ def detect_prompt_injection(text: str) -> bool:
     return any(pattern.search(text) for pattern in _INJECTION_PATTERNS)
 
 
+_SENSITIVE_SQL_TABLES = re.compile(
+    r"\b(users|password_reset_codes|device_tokens|notifications|support_feedback|buyers|vendors)\b",
+    re.IGNORECASE,
+)
+
+
 def validate_readonly_sql(sql: str, required_vendor_param: bool = True) -> tuple[bool, str]:
     """Ensure SQL is a single read-only SELECT statement scoped to :vendor_id."""
     cleaned = (sql or "").strip().rstrip(";").strip()
@@ -93,8 +99,17 @@ def validate_readonly_sql(sql: str, required_vendor_param: bool = True) -> tuple
         return False, "Only SELECT queries are permitted"
     if _FORBIDDEN_SQL_KEYWORDS.search(cleaned):
         return False, "Write or DDL SQL keywords are forbidden"
-    if re.search(r"\busers\b", cleaned, re.IGNORECASE) or "password_hash" in cleaned.lower():
-        return False, "Access to sensitive auth tables is forbidden"
-    if required_vendor_param and ":vendor_id" not in cleaned:
-        return False, "Query must be scoped with :vendor_id"
+    if (
+        _SENSITIVE_SQL_TABLES.search(cleaned)
+        or "password_hash" in cleaned.lower()
+        or "code_hash" in cleaned.lower()
+    ):
+        return False, "Access to sensitive auth or PII tables is forbidden"
+    if required_vendor_param:
+        if not re.search(
+            r"\bwhere\b[\s\S]*?(?:\b[a-z_][a-z0-9_]*\.)?vendor_id\s*=\s*:vendor_id\b",
+            cleaned,
+            re.IGNORECASE,
+        ):
+            return False, "Query must be scoped with WHERE vendor_id = :vendor_id"
     return True, "ok"

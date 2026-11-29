@@ -1,7 +1,12 @@
 """Model Context Protocol (MCP) server exposing Veggie Vendor live tools over Streamable HTTP."""
 from datetime import date, timedelta
 
-from mcp.server.fastmcp import FastMCP
+try:
+    from mcp.server.fastmcp import FastMCP as _MCPServerClass
+    _IS_MCP_V2 = False
+except ImportError:
+    from mcp.server.mcpserver import MCPServer as _MCPServerClass
+    _IS_MCP_V2 = True
 
 from anomaly_detector import detect_vendor_anomalies
 from demand_prediction import build_procurement_list
@@ -10,12 +15,16 @@ from product_matcher import ProductMatcher
 from text_to_sql import run_three_tier_text_to_sql
 
 
-def create_mcp_server(flask_app) -> FastMCP:
-    mcp = FastMCP(
-        "veggie-vendor-mcp",
-        streamable_http_path="/",
-        stateless_http=True,
-    )
+def create_mcp_server(flask_app):
+    """Create the Veggie Vendor MCP server (compatible with mcp v1 FastMCP and v2 MCPServer)."""
+    if _IS_MCP_V2:
+        mcp = _MCPServerClass("veggie-vendor-mcp")
+    else:
+        mcp = _MCPServerClass(
+            "veggie-vendor-mcp",
+            streamable_http_path="/",
+            stateless_http=True,
+        )
 
     @mcp.tool()
     def get_profit_summary(vendor_id: int, stock_date: str | None = None) -> dict:
@@ -76,3 +85,10 @@ def create_mcp_server(flask_app) -> FastMCP:
             return run_three_tier_text_to_sql(question, vendor_id)
 
     return mcp
+
+
+def get_mcp_http_app(mcp):
+    """Return the Streamable HTTP ASGI app across mcp v1 and v2."""
+    if _IS_MCP_V2:
+        return mcp.streamable_http_app(streamable_http_path="/", stateless_http=True)
+    return mcp.streamable_http_app()

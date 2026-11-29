@@ -2328,6 +2328,7 @@ def customer_chat_order():
             recent.delivery_stage = "cancelled"
             recent.tracking_note = "Cancelled by customer via chat"
             recent.tracking_updated_at = datetime.now(timezone.utc)
+            _restore_cancelled_order_stock(recent)
             _ensure_order_tracking_code(recent)
             _record_order_event(
                 recent.id,
@@ -3334,10 +3335,14 @@ def vendor_assistant_resume(vendor_id):
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict) or not data.get("thread_id"):
         return jsonify({"error": "thread_id is required"}), 400
-    result = resume_copilot(
-        str(data["thread_id"]),
-        {"approved": bool(data.get("approved")), "token_paid": bool(data.get("token_paid"))},
-    )
+    try:
+        result = resume_copilot(
+            str(data["thread_id"]),
+            {"approved": bool(data.get("approved")), "token_paid": bool(data.get("token_paid"))},
+            expected_vendor_id=vendor_id,
+        )
+    except PermissionError:
+        return jsonify({"error": "forbidden", "message": "thread does not belong to this vendor"}), 403
     return jsonify(result)
 
 

@@ -480,10 +480,17 @@ def resume_copilot(
     thread_id: str,
     decision: dict[str, Any],
     graph=None,
+    expected_vendor_id: int | None = None,
 ) -> dict[str, Any]:
     compiled = graph or _GRAPH
+    config = {"configurable": {"thread_id": thread_id}}
+    if expected_vendor_id is not None:
+        snapshot = compiled.get_state(config)
+        values = getattr(snapshot, "values", None) or {}
+        if not values or int(values.get("vendor_id", -1)) != int(expected_vendor_id):
+            raise PermissionError("thread does not belong to this vendor")
     result = compiled.invoke(
         Command(resume=decision),
-        config={"configurable": {"thread_id": thread_id}},
+        config=config,
     )
     return _format_graph_result(result, thread_id)
