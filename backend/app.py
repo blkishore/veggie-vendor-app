@@ -37,6 +37,8 @@ from messaging import (
     format_order_items_summary,
     get_brand_name,
     get_messaging_channels_status,
+    send_whatsapp_text_reply,
+    verify_whatsapp_webhook_signature,
 )
 from product_matcher import ProductMatcher
 from product_translator import translate_product_metadata
@@ -3376,6 +3378,110 @@ def send_direct_order_message():
 def storage_status():
     """Return active photo storage provider details (Cloudflare R2, S3, or local disk)."""
     return jsonify(get_storage_status())
+
+
+@app.get("/api/webhooks/whatsapp")
+def verify_whatsapp_webhook():
+    """Meta WhatsApp Cloud API webhook verification challenge."""
+    expected_token = os.environ.get("WHATSAPP_VERIFY_TOKEN", "").strip()
+    mode = request.args.get("hub.mode")
+    token = request.args.get("hub.verify_token")
+    challenge = request.args.get("hub.challenge", "")
+    if mode == "subscribe" and expected_token and secrets.compare_digest(token or "", expected_token):
+        return Response(challenge, status=200, mimetype="text/plain")
+    return jsonify({"error": "webhook_verification_failed"}), 403
+
+
+@app.post("/api/webhooks/whatsapp")
+def receive_whatsapp_webhook():
+    """Receive incoming WhatsApp messages, activate free 24h replies, and forward order notes."""
+    raw_body = request.get_data()
+    sig_header = request.headers.get("X-Hub-Signature-256", "")
+    if not verify_whatsapp_webhook_signature(raw_body, sig_header):
+        return jsonify({"error": "invalid_signature"}), 403
+
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"status": "ok", "processed": 0})
+
+    processed = 0
+    brand = get_brand_name()
+    greetings = {"hi", "hello", "hey", "start", "activate", "ok", "yes", "vanakkam", "namaste"}
+
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            value = change.get("value") or {}
+            for msg in value.get("messages") or []:
+                from_digits = "".join(ch for ch in str(msg.get("from") or "") if ch.isdigit())
+                if not from_digits:
+                    continue
+                msg_text = (
+                    (msg.get("text") or {}).get("body")
+                    or (msg.get("button") or {}).get("text")
+                    or ""
+                ).strip()
+                last10 = from_digits[-10:] if len(from_digits) >= 10 else from_digits
+                matched_user = (
+                    User.query.filter(
+                        db.or_(
+                            User.phone == from_digits,
+                            User.phone == f"+{from_digits}",
+                            User.phone.endswith(last10),
+                        )
+                    ).first()
+                )
+                processed += 1
+
+                reply_lines = [
+                    f"*{brand}*",
+                    "WhatsApp order & delivery alerts are active for the next 24 hours.",
+                ]
+                latest_order = None
+                if matched_user and matched_user.buyer_profile is not None:
+                    latest_order = (
+                        Order.query.filter_by(buyer_id=matched_user.buyer_profile.id)
+                        .order_by(Order.created_at.desc(), Order.id.desc())
+                        .first()
+                    )
+                if latest_order is not None:
+                    stage_label = (latest_order.delivery_stage or latest_order.status or "placed").replace("_", " ").title()
+                    track_url = _order_tracking_url(latest_order)
+                    reply_lines.append(f"Latest Order #{latest_order.id}: {stage_label} ({latest_order.mode}).")
+                    if track_url:
+                        reply_lines.append(f"Track live: {track_url}")
+
+                    clean_words = {w.strip(".,!?") for w in msg_text.lower().split()}
+                    if msg_text and not (clean_words <= greetings):
+                        vendor = db.session.get(Vendor, latest_order.vendor_id)
+                        _record_order_event(
+                            latest_order.id,
+                            "message",
+                            f"WhatsApp reply · {matched_user.name}",
+                            msg_text,
+                            actor_role="customer",
+                        )
+                        if vendor and vendor.user_id:
+                            _notify_user(
+                                vendor.user_id,
+                                role="vendor",
+                                category="direct_message",
+                                title=f"WhatsApp reply from {matched_user.name} · Order #{latest_order.id}",
+                                body=msg_text,
+                                order_id=latest_order.id,
+                                vendor_id=latest_order.vendor_id,
+                                metadata={"sender_role": "customer", "via": "whatsapp"},
+                                phone=vendor.phone,
+                                vendor_name=vendor.name,
+                                tracking_code=latest_order.tracking_code,
+                                tracking_url=track_url,
+                            )
+
+                try:
+                    send_whatsapp_text_reply(from_digits, "\n".join(reply_lines))
+                except Exception as exc:
+                    app.logger.debug("WhatsApp webhook auto-reply skipped: %s", exc)
+
+    return jsonify({"status": "ok", "processed": processed})
 
 
 @app.get("/api/health")

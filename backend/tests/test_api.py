@@ -1300,3 +1300,104 @@ def test_live_order_tracking_delivery_stages_and_branded_whatsapp(client, seeded
     assert stages == ["placed", "packing", "out_for_delivery", "delivered"]
     assert "9000000000" not in str(t_json)
     assert "9000000001" not in str(t_json)
+
+
+def test_whatsapp_webhook_and_activate_url(client, seeded, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    import app as app_module
+
+    vendor_headers = login(client, "9000000000", "vendorpass")
+    buyer_headers = login(client, "9000000001", "buyerpass")
+
+    monkeypatch.setenv("WHATSAPP_BUSINESS_NUMBER", "+919876543210")
+    monkeypatch.setenv("WHATSAPP_VERIFY_TOKEN", "verify-veggie-123")
+    monkeypatch.setenv("WHATSAPP_APP_SECRET", "wa-app-secret-xyz")
+    monkeypatch.setenv("PUBLIC_APP_URL", "https://veggie.example.com")
+
+    # 1. Channels expose 1-tap Activate WhatsApp Alerts URL
+    inbox = client.get("/api/messages", headers=buyer_headers).get_json()
+    assert inbox["channels"]["whatsapp_webhook"] is True
+    assert inbox["channels"]["whatsapp_activate_url"].startswith("https://wa.me/919876543210?text=")
+
+    # 2. Meta webhook GET verification challenge
+    bad_verify = client.get(
+        "/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=999"
+    )
+    assert bad_verify.status_code == 403
+    ok_verify = client.get(
+        "/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=verify-veggie-123&hub.challenge=12345"
+    )
+    assert ok_verify.status_code == 200
+    assert ok_verify.get_data(as_text=True) == "12345"
+
+    # 3. Place an order so webhook can attach tracking & forward replies to vendor
+    assert client.post(
+        f"/api/vendors/{seeded['vendor_id']}/catalog",
+        headers=vendor_headers,
+        json={"product_id": seeded["product_id"], "price": 40, "stock": 10, "available": True},
+    ).status_code == 201
+    order_res = client.post(
+        "/api/orders",
+        headers=buyer_headers,
+        json={
+            "buyer_id": seeded["buyer_id"],
+            "vendor_id": seeded["vendor_id"],
+            "mode": "pickup",
+            "items": [{"product_id": seeded["product_id"], "quantity": 1}],
+        },
+    )
+    order_id = order_res.get_json()["id"]
+    tracking_code = order_res.get_json()["tracking_code"]
+
+    replies = []
+    monkeypatch.setattr(
+        app_module,
+        "send_whatsapp_text_reply",
+        lambda phone, text: replies.append({"phone": phone, "text": text}) or True,
+    )
+
+    # 4. Signed webhook POST with customer reply forwards to vendor inbox + sends 24h reply with tracking link
+    body_dict = {
+        "object": "whatsapp_business_account",
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "messages": [{
+                        "from": "919000000001",
+                        "id": "wamid.1",
+                        "type": "text",
+                        "text": {"body": "Will reach stall at 6pm"},
+                    }]
+                }
+            }]
+        }],
+    }
+    raw_bytes = json.dumps(body_dict).encode("utf-8")
+    sig = "sha256=" + hmac.new(b"wa-app-secret-xyz", raw_bytes, hashlib.sha256).hexdigest()
+
+    bad_sig_resp = client.post(
+        "/api/webhooks/whatsapp",
+        data=raw_bytes,
+        content_type="application/json",
+        headers={"X-Hub-Signature-256": "sha256=deadbeef"},
+    )
+    assert bad_sig_resp.status_code == 403
+
+    hook_resp = client.post(
+        "/api/webhooks/whatsapp",
+        data=raw_bytes,
+        content_type="application/json",
+        headers={"X-Hub-Signature-256": sig},
+    )
+    assert hook_resp.status_code == 200
+    assert hook_resp.get_json()["processed"] == 1
+    assert len(replies) == 1
+    assert f"https://veggie.example.com/track/{tracking_code}" in replies[0]["text"]
+
+    v_msgs = client.get("/api/messages", headers=vendor_headers).get_json()["messages"]
+    assert any(
+        m["category"] == "direct_message" and "Will reach stall at 6pm" in m["body"] and m["order_id"] == order_id
+        for m in v_msgs
+    )

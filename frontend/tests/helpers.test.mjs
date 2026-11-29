@@ -105,4 +105,6 @@ test("push notification helpers and vision translations work safely in Node", ()
   assert.equal(translate("en", "tracking.stage.out_for_delivery"), "Out for delivery");
   assert.equal(translate("ta", "tracking.stage.out_for_delivery"), "வழியில் உள்ளது");
   assert.equal(translate("hi", "tracking.stage.out_for_delivery"), "रास्ते में है");
+  assert.equal(translate("en", "messages.activateWhatsapp"), "Activate WhatsApp Alerts");
+  assert.equal(translate("ta", "messages.activateWhatsapp"), "WhatsApp அறிவிப்பை இயக்கு");
 });

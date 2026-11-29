@@ -9,7 +9,7 @@ import { startVoiceCapture } from "../utils/voice.js";
 
 export default function BuyerList({ vendorId, buyerId, buyerName }) {
   const { lang, t } = useLanguage();
-  const { refreshMessages } = useAuth();
+  const { refreshMessages, messageChannels } = useAuth();
   const [searchParams] = useSearchParams();
   const qrVendorId = searchParams.get("vendor");
   const initialVendorPref = qrVendorId || vendorId || "";
@@ -633,6 +633,17 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                 >
                   💬 {t("customer.shareWhatsapp")}
                 </a>
+                {messageChannels?.whatsapp_activate_url && (
+                  <a
+                    className="ghost"
+                    style={{ textDecoration: "none" }}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={messageChannels.whatsapp_activate_url}
+                  >
+                    🔔 {t("messages.activateWhatsapp")}
+                  </a>
+                )}
                 <button className="ghost" type="button" onClick={() => setConfirmation(null)}>
                   {t("customer.startAnother")}
                 </button>

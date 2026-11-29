@@ -1,6 +1,8 @@
 """Multi-channel notification, branded WhatsApp alerts, and live tracking URL dispatcher."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import os
 import re
@@ -63,6 +65,32 @@ def is_whatsapp_cloud_configured() -> bool:
     )
 
 
+def get_whatsapp_activate_url(text: str | None = None) -> str | None:
+    raw = os.environ.get("WHATSAPP_BUSINESS_NUMBER", "").strip()
+    norm = _normalize_phone_e164(raw)
+    digits = norm.lstrip("+") if norm else re.sub(r"\D", "", raw)
+    if not digits or len(digits) < 8:
+        return None
+    prompt = text or "Hi! Activate my Veggie Vendor order & delivery updates."
+    return f"https://wa.me/{digits}?text={quote(prompt)}"
+
+
+def is_whatsapp_webhook_configured() -> bool:
+    return bool(os.environ.get("WHATSAPP_VERIFY_TOKEN", "").strip())
+
+
+def verify_whatsapp_webhook_signature(raw_body: bytes, signature_header: str) -> bool:
+    app_secret = os.environ.get("WHATSAPP_APP_SECRET", "").strip()
+    if not app_secret:
+        return True
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected = "sha256=" + hmac.new(
+        app_secret.encode("utf-8"), raw_body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature_header.strip())
+
+
 def is_twilio_configured() -> bool:
     return bool(
         os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
@@ -76,6 +104,8 @@ def get_messaging_channels_status() -> dict[str, Any]:
         "in_app": True,
         "fcm_push": is_fcm_configured(),
         "whatsapp_cloud": is_whatsapp_cloud_configured(),
+        "whatsapp_webhook": is_whatsapp_webhook_configured(),
+        "whatsapp_activate_url": get_whatsapp_activate_url(),
         "twilio_sms": is_twilio_configured(),
         "whatsapp_business_name": get_brand_name(),
     }
@@ -145,6 +175,27 @@ def _send_whatsapp_cloud_message(
         }
 
     res = httpx.post(url, headers=headers, json=payload, timeout=6.0)
+    return 200 <= res.status_code < 300
+
+
+def send_whatsapp_text_reply(phone_digits: str, message_text: str) -> bool:
+    """Send a free-form 24h customer-service reply over WhatsApp Cloud API."""
+    token = os.environ.get("WHATSAPP_TOKEN", "").strip()
+    phone_number_id = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+    clean_digits = re.sub(r"\D", "", phone_digits or "")
+    if not token or not phone_number_id or not clean_digits:
+        return False
+    res = httpx.post(
+        f"https://graph.facebook.com/v21.0/{phone_number_id}/messages",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        json={
+            "messaging_product": "whatsapp",
+            "to": clean_digits,
+            "type": "text",
+            "text": {"preview_url": True, "body": message_text[:1000]},
+        },
+        timeout=6.0,
+    )
     return 200 <= res.status_code < 300
 
 

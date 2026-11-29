@@ -156,12 +156,25 @@ export default function NotificationBell() {
           </div>
 
           <div className="notif-channels-footer">
-            <span className="small-note">
-              {t("messages.channelsLabel")}: {t("messages.channelInApp")} ✓
-              {messageChannels?.fcm_push ? ` · ${t("messages.channelPush")} ✓` : ""}
-              {messageChannels?.whatsapp_cloud ? " · WhatsApp ✓" : ""}
-              {messageChannels?.twilio_sms ? " · SMS ✓" : ""}
-            </span>
+            <div className="order-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+              <span className="small-note">
+                {t("messages.channelsLabel")}: {t("messages.channelInApp")} ✓
+                {messageChannels?.fcm_push ? ` · ${t("messages.channelPush")} ✓` : ""}
+                {messageChannels?.whatsapp_cloud ? " · WhatsApp ✓" : ""}
+                {messageChannels?.twilio_sms ? " · SMS ✓" : ""}
+              </span>
+              {messageChannels?.whatsapp_activate_url && (
+                <a
+                  className="ghost chat-speak-btn"
+                  style={{ textDecoration: "none" }}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  href={messageChannels.whatsapp_activate_url}
+                >
+                  💬 {t("messages.activateWhatsapp")}
+                </a>
+              )}
+            </div>
           </div>
         </section>
       )}
