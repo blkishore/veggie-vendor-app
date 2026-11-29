@@ -123,6 +123,62 @@ def _migration_010_support_feedback():
     db.create_all()
 
 
+def _sqlite_users_has_legacy_phone_unique(inspector) -> bool:
+    """Return True if SQLite/Turso `users` table still enforces single-column UNIQUE(phone)."""
+    for idx in inspector.get_indexes("users"):
+        if idx.get("unique") and idx.get("column_names") == ["phone"]:
+            return True
+    for uc in inspector.get_unique_constraints("users"):
+        if uc.get("column_names") == ["phone"]:
+            return True
+    with db.engine.connect() as conn:
+        for row in conn.execute(text("PRAGMA index_list('users')")).fetchall():
+            if int(row[2] or 0) == 1:
+                idx_name = str(row[1]).replace("'", "''")
+                cols = [
+                    str(c[2])
+                    for c in conn.execute(text(f"PRAGMA index_info('{idx_name}')")).fetchall()
+                ]
+                if cols == ["phone"]:
+                    return True
+        ddl_row = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+        ).fetchone()
+    ddl = str(ddl_row[0] or "") if ddl_row else ""
+    return bool(re.search(r"UNIQUE\s*\(\s*\"?phone\"?\s*\)", ddl, re.IGNORECASE))
+
+
+def _rebuild_sqlite_users_with_phone_role_unique() -> None:
+    """Rebuild SQLite/Turso `users` table so uniqueness is (phone, role) while keeping FKs intact."""
+    rebuild_sql = (
+        "PRAGMA foreign_keys=OFF;\n"
+        "BEGIN;\n"
+        "DROP TABLE IF EXISTS users_new;\n"
+        "CREATE TABLE users_new ("
+        "id INTEGER NOT NULL PRIMARY KEY, "
+        "name VARCHAR(120) NOT NULL, "
+        "phone VARCHAR(20) NOT NULL, "
+        "password_hash VARCHAR(255) NOT NULL, "
+        "role VARCHAR(20) NOT NULL, "
+        "created_at DATETIME, "
+        "CONSTRAINT uq_users_phone_role UNIQUE (phone, role)"
+        ");\n"
+        "INSERT INTO users_new (id, name, phone, password_hash, role, created_at) "
+        "SELECT id, name, phone, password_hash, role, created_at FROM users;\n"
+        "DROP TABLE users;\n"
+        "ALTER TABLE users_new RENAME TO users;\n"
+        "CREATE INDEX IF NOT EXISTS ix_users_phone ON users (phone);\n"
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone_role ON users (phone, role);\n"
+        "COMMIT;\n"
+        "PRAGMA foreign_keys=ON;\n"
+    )
+    raw_conn = db.engine.raw_connection()
+    try:
+        raw_conn.executescript(rebuild_sql)
+    finally:
+        raw_conn.close()
+
+
 def _migration_011_user_phone_role_unique():
     """Replace global users.phone uniqueness with composite (phone, role) uniqueness."""
     inspector = inspect(db.engine)
@@ -142,41 +198,23 @@ def _migration_011_user_phone_role_unique():
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone_role ON users (phone, role)"))
         return
 
-    # SQLite: rebuild table only if legacy single-column UNIQUE(phone) index still exists
-    has_legacy_phone_unique = any(
-        idx.get("unique") and idx.get("column_names") == ["phone"]
-        for idx in inspector.get_indexes("users")
-    )
-    if not has_legacy_phone_unique:
+    if not _sqlite_users_has_legacy_phone_unique(inspector):
         with db.engine.begin() as conn:
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone_role ON users (phone, role)"))
         return
 
-    with db.engine.begin() as conn:
-        conn.execute(text("PRAGMA foreign_keys=OFF"))
-        conn.execute(
-            text(
-                "CREATE TABLE users_new ("
-                "id INTEGER NOT NULL PRIMARY KEY, "
-                "name VARCHAR(120) NOT NULL, "
-                "phone VARCHAR(20) NOT NULL, "
-                "password_hash VARCHAR(255) NOT NULL, "
-                "role VARCHAR(20) NOT NULL, "
-                "created_at DATETIME, "
-                "CONSTRAINT uq_users_phone_role UNIQUE (phone, role)"
-                ")"
-            )
-        )
-        conn.execute(
-            text(
-                "INSERT INTO users_new (id, name, phone, password_hash, role, created_at) "
-                "SELECT id, name, phone, password_hash, role, created_at FROM users"
-            )
-        )
-        conn.execute(text("DROP TABLE users"))
-        conn.execute(text("ALTER TABLE users_new RENAME TO users"))
-        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_phone ON users (phone)"))
-        conn.execute(text("PRAGMA foreign_keys=ON"))
+    _rebuild_sqlite_users_with_phone_role_unique()
+
+
+def _migration_012_fix_sqlite_users_phone_role_unique():
+    """Ensure SQLite/Turso inline UNIQUE(phone) autoindex is removed on already-migrated DBs."""
+    inspector = inspect(db.engine)
+    if "users" not in inspector.get_table_names():
+        return
+    if db.engine.dialect.name == "postgresql":
+        return
+    if _sqlite_users_has_legacy_phone_unique(inspector):
+        _rebuild_sqlite_users_with_phone_role_unique()
 
 
 MIGRATIONS = [
@@ -191,6 +229,7 @@ MIGRATIONS = [
     ("009_password_reset_codes", _migration_009_password_reset_codes),
     ("010_support_feedback", _migration_010_support_feedback),
     ("011_user_phone_role_unique", _migration_011_user_phone_role_unique),
+    ("012_fix_sqlite_users_phone_role_unique", _migration_012_fix_sqlite_users_phone_role_unique),
 ]
 
 

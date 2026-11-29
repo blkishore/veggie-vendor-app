@@ -315,3 +315,54 @@ def test_sql_statement_splitter_and_sql_file_migrations_and_scripts(app, tmp_pat
     assert after_map["orders"] == 0
     assert after_map["products"] == 1
 
+
+def test_migration_012_rebuilds_legacy_sqlite_inline_unique_phone(tmp_path):
+    """Verify legacy SQLite inline UNIQUE(phone) (sqlite_autoindex) is replaced cleanly while keeping FK rows."""
+    import sqlite3
+    from flask import Flask
+
+    db_file = tmp_path / "legacy_users.db"
+    conn = sqlite3.connect(db_file)
+    conn.executescript(
+        "PRAGMA foreign_keys=ON;\n"
+        "CREATE TABLE users ("
+        "id INTEGER NOT NULL PRIMARY KEY, "
+        "name VARCHAR(120) NOT NULL, "
+        "phone VARCHAR(20) NOT NULL UNIQUE, "
+        "password_hash VARCHAR(255) NOT NULL, "
+        "role VARCHAR(20) NOT NULL, "
+        "created_at DATETIME);\n"
+        "CREATE TABLE vendors ("
+        "id INTEGER NOT NULL PRIMARY KEY, "
+        "user_id INTEGER UNIQUE REFERENCES users(id), "
+        "name VARCHAR(120) NOT NULL, "
+        "phone VARCHAR(20) NOT NULL UNIQUE);\n"
+        "INSERT INTO users (id, name, phone, password_hash, role) VALUES (1, 'V1', '9999999999', 'h', 'vendor');\n"
+        "INSERT INTO vendors (id, user_id, name, phone) VALUES (1, 1, 'V1 Stall', '9999999999');\n"
+    )
+    conn.commit()
+    conn.close()
+
+    mig_app = Flask("mig_test")
+    mig_app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_file}"
+    mig_app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    db.init_app(mig_app)
+
+    res = db_pipeline.run_db_migrations(mig_app)
+    assert "011_user_phone_role_unique" in res["applied_sql_migrations"]
+    assert "012_fix_sqlite_users_phone_role_unique" in res["applied_sql_migrations"]
+
+    with mig_app.app_context():
+        db.engine.dispose()
+
+    # Same phone can now be inserted with role='customer' in SQLite
+    check_conn = sqlite3.connect(db_file)
+    check_conn.execute("PRAGMA foreign_keys=ON")
+    check_conn.execute(
+        "INSERT INTO users (id, name, phone, password_hash, role) VALUES (2, 'C1', '9999999999', 'h2', 'customer')"
+    )
+    rows = check_conn.execute("SELECT id, role FROM users ORDER BY id").fetchall()
+    check_conn.close()
+    assert rows == [(1, "vendor"), (2, "customer")]
+
+

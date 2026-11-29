@@ -373,6 +373,60 @@ class Connection:
             raise ProgrammingError("Cannot operate on a closed connection.")
         return Cursor(self)
 
+    def executescript(self, sql: str) -> Cursor:
+        """Execute a multi-statement SQL script sequentially on one pipeline connection."""
+        cur = self.cursor()
+        statements: list[str] = []
+        buf: list[str] = []
+        in_single = False
+        in_double = False
+        i = 0
+        n = len(sql)
+        while i < n:
+            ch = sql[i]
+            nxt = sql[i + 1] if i + 1 < n else ""
+            if in_single:
+                buf.append(ch)
+                if ch == "'" and nxt == "'":
+                    buf.append(nxt)
+                    i += 2
+                    continue
+                if ch == "'":
+                    in_single = False
+            elif in_double:
+                buf.append(ch)
+                if ch == '"' and nxt == '"':
+                    buf.append(nxt)
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_double = False
+            elif ch == "'":
+                in_single = True
+                buf.append(ch)
+            elif ch == '"':
+                in_double = True
+                buf.append(ch)
+            elif ch == ";":
+                part = "".join(buf).strip()
+                if part:
+                    statements.append(part)
+                buf = []
+            else:
+                buf.append(ch)
+            i += 1
+        trailing = "".join(buf).strip()
+        if trailing:
+            statements.append(trailing)
+        if statements:
+            cur._ensure_open()
+            last_result = self._execute_many_stmts(
+                [{"sql": s} for s in statements],
+                statements[0],
+            )
+            cur._populate_result(last_result)
+        return cur
+
     def commit(self) -> None:
         with self._lock:
             if self._closed or not self._in_tx:

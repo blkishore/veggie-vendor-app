@@ -14,6 +14,7 @@ from flask_cors import CORS
 from flasgger import Swagger
 from functools import wraps
 from markupsafe import escape
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
@@ -748,6 +749,14 @@ def register_user():
 
         try:
             user = _sync_sql_user_mirror(user_doc, profile_doc)
+        except IntegrityError as exc:
+            db.session.rollback()
+            mongo_store.delete_user_and_profile(user_doc["id"], role)
+            app.logger.warning("Register mirror IntegrityError for %s (%s): %s", phone, role, exc)
+            return jsonify({
+                "error": "phone already registered",
+                "message": f"This phone number already has a {role} account. Please sign in instead.",
+            }), 400
         except Exception:
             db.session.rollback()
             mongo_store.delete_user_and_profile(user_doc["id"], role)
@@ -790,7 +799,15 @@ def register_user():
         )
         db.session.add(profile)
 
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError as exc:
+        db.session.rollback()
+        app.logger.warning("Register IntegrityError for %s (%s): %s", phone, role, exc)
+        return jsonify({
+            "error": "phone already registered",
+            "message": f"This phone number already has a {role} account. Please sign in instead.",
+        }), 400
 
     token = make_token(user)
     return jsonify({"token": token, "user": user.to_dict(), "profile": profile.to_dict()}), 201
