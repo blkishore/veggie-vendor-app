@@ -4130,7 +4130,10 @@ def app_version():
         description: Latest available app version metadata
     """
     return jsonify(
-        get_app_version_info(allow_github_fetch=not bool(app.config.get("TESTING")))
+        get_app_version_info(
+            allow_github_fetch=not bool(app.config.get("TESTING")),
+            force_refresh=(request.args.get("fresh") == "1"),
+        )
     )
 
 

@@ -34,16 +34,18 @@ export function evaluateUpdateAvailable(
   }
   const latestBuild = Number(serverInfo.latest_build || 0);
   const minSupported = Number(serverInfo.min_supported_build || 0);
-  if (!Number.isFinite(latestBuild) || latestBuild <= 0 || currentBuild <= 0) {
+  const effectiveBuild =
+    currentBuild > 0 ? currentBuild : isNative ? 1 : 0;
+  if (!Number.isFinite(latestBuild) || latestBuild <= 0 || effectiveBuild <= 0) {
     return { updateAvailable: false };
   }
-  if (latestBuild <= currentBuild) {
+  if (latestBuild <= effectiveBuild) {
     return { updateAvailable: false };
   }
   return {
     updateAvailable: true,
-    forceUpdate: Boolean(minSupported > 0 && currentBuild < minSupported),
-    currentBuild,
+    forceUpdate: Boolean(minSupported > 0 && effectiveBuild < minSupported),
+    currentBuild: effectiveBuild,
     latestBuild,
     latestVersion: String(serverInfo.latest_version || `1.0.${latestBuild}`),
     apkUrl: String(serverInfo.apk_url || ""),

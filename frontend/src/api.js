@@ -324,7 +324,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getMySupportFeedback: () => request("/support/feedback"),
-  getAppVersion: () => request("/app-version"),
+  getAppVersion: (fresh = false) => request(fresh ? "/app-version?fresh=1" : "/app-version"),
   getMarketPrice: (name, unit = "") => {
     const qs = new URLSearchParams({ name: String(name || "") });
     if (unit) qs.set("unit", unit);

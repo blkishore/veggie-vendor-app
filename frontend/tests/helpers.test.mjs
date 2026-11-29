@@ -140,10 +140,15 @@ test("appUpdate helpers detect newer server build and enforce min_supported_buil
   assert.equal(getCurrentAppBuild(""), 0);
   assert.equal(getCurrentAppVersion("1.0.42"), "1.0.42");
 
-  // No banner in local dev when currentBuild is 0 or already up to date
+  // No banner in local web dev when currentBuild is 0 or already up to date
   assert.equal(
-    evaluateUpdateAvailable({ latest_build: 10, latest_version: "1.0.10" }, { currentBuild: 0 }).updateAvailable,
+    evaluateUpdateAvailable({ latest_build: 10, latest_version: "1.0.10" }, { currentBuild: 0, isNative: false }).updateAvailable,
     false
+  );
+  // Un-stamped native Android APK defaults to build 1 and still detects newer GitHub builds
+  assert.equal(
+    evaluateUpdateAvailable({ latest_build: 6, latest_version: "1.0.6" }, { currentBuild: 0, isNative: true }).updateAvailable,
+    true
   );
   assert.equal(
     evaluateUpdateAvailable({ latest_build: 10, latest_version: "1.0.10" }, { currentBuild: 10 }).updateAvailable,

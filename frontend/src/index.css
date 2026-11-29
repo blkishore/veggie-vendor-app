@@ -2764,3 +2764,10 @@ label.ghost.camera-trigger {
     border: 1px solid #ccc;
   }
 }
+
+.auth-app-release {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  text-align: center;
+}

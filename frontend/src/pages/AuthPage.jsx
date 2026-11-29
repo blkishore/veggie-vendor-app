@@ -1,10 +1,14 @@
 import { useState } from "react";
 import { api } from "../api.js";
 import PasswordInput from "../components/PasswordInput.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
 import { useLanguage } from "../context/LanguageContext.jsx";
+import { getCurrentAppVersion } from "../utils/appUpdate.js";
 
 export default function AuthPage({ onLogin }) {
   const { t } = useLanguage();
+  const { appUpdate, appVersionInfo, refreshAppVersion } = useAuth();
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [mode, setMode] = useState("login"); // login | register | reset
   const [form, setForm] = useState({
     name: "",
@@ -470,6 +474,41 @@ export default function AuthPage({ onLogin }) {
             </>
           )}
         </div>
+
+        {(appVersionInfo?.apk_url || appUpdate?.apkUrl) && (
+          <div className="auth-app-release">
+            <div className="small-note">
+              {appUpdate?.updateAvailable
+                ? `🔄 ${t("update.availableTitle", { version: appUpdate.latestVersion })}`
+                : `📱 ${t("update.androidAppLabel", {
+                    version: appVersionInfo?.latest_version || getCurrentAppVersion(),
+                  })}`}
+            </div>
+            <div className="button-row" style={{ justifyContent: "center", marginTop: "6px" }}>
+              <a
+                className={appUpdate?.updateAvailable ? "primary btn-compact" : "ghost btn-compact"}
+                style={{ textDecoration: "none" }}
+                href={appUpdate?.apkUrl || appVersionInfo?.apk_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                ⬇️ {appUpdate?.updateAvailable ? t("update.downloadBtn") : t("update.getAndroidApp")}
+              </a>
+              <button
+                type="button"
+                className="ghost btn-compact"
+                disabled={checkingUpdate}
+                onClick={async () => {
+                  setCheckingUpdate(true);
+                  await refreshAppVersion(true);
+                  setCheckingUpdate(false);
+                }}
+              >
+                {checkingUpdate ? t("common.pleaseWait") : `🔄 ${t("update.checkNow")}`}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

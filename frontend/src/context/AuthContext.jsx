@@ -18,6 +18,7 @@ export function AuthProvider({ children }) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [messageChannels, setMessageChannels] = useState({ in_app: true });
   const [appUpdate, setAppUpdate] = useState(null);
+  const [appVersionInfo, setAppVersionInfo] = useState(null);
   const dismissedBuildRef = useRef(0);
   const seenMsgIdsRef = useRef(null);
 
@@ -98,42 +99,42 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    async function checkForAppUpdate() {
-      try {
-        const serverInfo = await api.getAppVersion();
-        if (!active) return;
-        const evaluated = evaluateUpdateAvailable(serverInfo);
-        if (
-          evaluated.updateAvailable &&
-          (evaluated.forceUpdate || dismissedBuildRef.current !== evaluated.latestBuild)
-        ) {
-          setAppUpdate(evaluated);
-        } else {
-          setAppUpdate(null);
-        }
-      } catch {
-        // Non-blocking update check
+  const refreshAppVersion = useCallback(async (fresh = false) => {
+    try {
+      const serverInfo = await api.getAppVersion(fresh);
+      setAppVersionInfo(serverInfo);
+      const evaluated = evaluateUpdateAvailable(serverInfo);
+      if (
+        evaluated.updateAvailable &&
+        (fresh || evaluated.forceUpdate || dismissedBuildRef.current !== evaluated.latestBuild)
+      ) {
+        if (fresh) dismissedBuildRef.current = 0;
+        setAppUpdate(evaluated);
+      } else {
+        setAppUpdate(null);
       }
+      return serverInfo;
+    } catch {
+      return null;
     }
+  }, []);
 
-    checkForAppUpdate();
+  useEffect(() => {
+    refreshAppVersion(false);
     function handleVisibility() {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        checkForAppUpdate();
+        refreshAppVersion(false);
       }
     }
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibility);
     }
     return () => {
-      active = false;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
       }
     };
-  }, []);
+  }, [refreshAppVersion]);
 
   useEffect(() => {
     if (!auth?.user?.id || !api.hasAuthToken()) {
@@ -230,6 +231,8 @@ export function AuthProvider({ children }) {
         pushBanner,
         dismissPushBanner,
         appUpdate,
+        appVersionInfo,
+        refreshAppVersion,
         dismissAppUpdate,
         messages,
         unreadCount,

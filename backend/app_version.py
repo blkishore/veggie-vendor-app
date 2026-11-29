@@ -11,7 +11,7 @@ import httpx
 
 DEFAULT_GITHUB_REPO = "blkishore/veggie-vendor-app"
 DEFAULT_RELEASE_TAG = "apk-latest"
-_CACHE_TTL_SECONDS = 300.0
+_CACHE_TTL_SECONDS = 60.0
 _CACHE_LOCK = threading.Lock()
 _CACHE: dict[str, Any] = {"fetched_at": 0.0, "key": "", "data": None}
 
@@ -65,13 +65,15 @@ def _fetch_github_release(
     repo: str,
     tag: str,
     fallback_url: str,
+    force_refresh: bool = False,
     client_factory: Callable[..., httpx.Client] = httpx.Client,
 ) -> dict[str, Any] | None:
     cache_key = f"{repo}:{tag}"
     now = time.monotonic()
     with _CACHE_LOCK:
         if (
-            _CACHE["data"] is not None
+            not force_refresh
+            and _CACHE["data"] is not None
             and _CACHE["key"] == cache_key
             and (now - float(_CACHE["fetched_at"])) < _CACHE_TTL_SECONDS
         ):
@@ -99,6 +101,7 @@ def _fetch_github_release(
 def get_app_version_info(
     *,
     allow_github_fetch: bool = True,
+    force_refresh: bool = False,
     client_factory: Callable[..., httpx.Client] = httpx.Client,
 ) -> dict[str, Any]:
     """Return latest build metadata for Android APK and web clients."""
@@ -119,6 +122,7 @@ def get_app_version_info(
             repo=repo,
             tag=tag,
             fallback_url=default_apk_url,
+            force_refresh=force_refresh,
             client_factory=client_factory,
         )
 
