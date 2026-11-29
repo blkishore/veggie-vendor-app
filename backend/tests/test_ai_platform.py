@@ -16,7 +16,12 @@ if ROOT_DIR not in sys.path:
 from anomaly_detector import backtest_forecaster, detect_vendor_anomalies  # noqa: E402
 from eval_harness import run_evaluation_suite  # noqa: E402
 from knowledge_rag import hybrid_search  # noqa: E402
-from langgraph_agent import compile_copilot_graph, resume_copilot, run_copilot  # noqa: E402
+from langgraph_agent import (  # noqa: E402
+    _build_checkpointer,
+    compile_copilot_graph,
+    resume_copilot,
+    run_copilot,
+)
 from mcp_server import create_mcp_server  # noqa: E402
 from models import DailyStock, DemandRequest, db  # noqa: E402
 from pii_guard import detect_prompt_injection, mask_pii, validate_readonly_sql  # noqa: E402
@@ -113,6 +118,15 @@ def test_langgraph_routing_and_hitl_interrupt_resume(app, seeded):
         db.session.refresh(req)
         assert req.status == "confirmed"
         assert req.payment_status == "token_paid"
+
+
+def test_checkpoint_database_creates_missing_parent_directory(tmp_path):
+    checkpoint_path = tmp_path / "nested" / "copilot.sqlite"
+
+    checkpointer = _build_checkpointer(str(checkpoint_path))
+
+    assert checkpoint_path.is_file()
+    checkpointer.conn.close()
 
 
 def test_anomaly_detection_eval_harness_and_flask_endpoints(client, app, seeded):

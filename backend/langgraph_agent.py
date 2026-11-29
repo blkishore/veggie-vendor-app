@@ -2,9 +2,9 @@
 deterministic tool sub-paths, Hybrid RAG, 3-tier Text-to-SQL, PII masking,
 checkpoint persistence, and human-in-the-loop interrupt()/resume."""
 from datetime import date, timedelta
+import os
 import sqlite3
 import time
-import os
 from typing import Any, Literal
 import uuid
 
@@ -369,6 +369,8 @@ def _node_synthesize(state: CopilotState) -> dict[str, Any]:
 
 def _build_checkpointer(sqlite_path: str | None = None):
     if sqlite_path:
+        parent_dir = os.path.dirname(os.path.abspath(sqlite_path))
+        os.makedirs(parent_dir, exist_ok=True)
         conn = sqlite3.connect(sqlite_path, check_same_thread=False)
         checkpointer = SqliteSaver(conn)
         checkpointer.setup()
