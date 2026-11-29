@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, formatINR } from "../api.js";
 import InfoHint from "../components/InfoHint.jsx";
 import VendorCatalogChatCard from "../components/VendorCatalogChatCard.jsx";
-import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
+import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import {
   enqueueStockEntry,
   flushStockQueue,
@@ -303,6 +303,18 @@ export default function VendorOverview({
       });
     } else {
       setForm({ ...form, product_id: productIdStr });
+      const prod = products.find((p) => Number(p.id) === Number(productIdStr));
+      if (prod) {
+        api.getMarketPrice(prod.name, prod.unit || "kg").then((info) => {
+          if (info?.price != null) {
+            setForm((prev) =>
+              String(prev.product_id) === String(productIdStr) && prev.unit_price === ""
+                ? { ...prev, unit_price: String(info.price) }
+                : prev
+            );
+          }
+        }).catch(() => {});
+      }
     }
   }
 
@@ -379,12 +391,12 @@ export default function VendorOverview({
                       <th>{t("overview.colBought")}</th>
                       <th>
                         <span className="heading-with-hint">
-                          <span>{t("overview.colCostPerKg")}</span>
-                          <InfoHint title={t("overview.colCostPerKg")} text={t("hint.costPerKg")} />
+                          <span>{t("overview.costPerUnit")}</span>
+                          <InfoHint title={t("overview.costPerUnit")} text={t("hint.costPerKg")} />
                         </span>
                       </th>
                       <th>{t("overview.colSold")}</th>
-                      <th>{t("overview.colSellPerKg")}</th>
+                      <th>{t("overview.sellingPrice")}</th>
                       <th>{t("overview.colUnsold")}</th>
                       <th>{t("overview.colRevenue")}</th>
                       <th>{t("overview.colProfit")}</th>
@@ -393,6 +405,8 @@ export default function VendorOverview({
                   <tbody>
                     {summary.items.map((item) => {
                       const pid = item.product_id;
+                      const unit = item.unit || "kg";
+                      const stepVal = unit === "kg" ? "0.25" : "1";
                       const draft = rowEdits[pid] || {
                         purchased_qty: String(item.purchased_qty ?? 0),
                         unit_cost: String(item.unit_cost ?? 0),
@@ -404,6 +418,7 @@ export default function VendorOverview({
                         <tr key={item.id || pid}>
                           <td className="product-name">
                             {getLocalizedName(item, lang)}
+                            <span className="unit-chip" style={{ marginLeft: "6px" }}>{unit}</span>
                             {isSavingRow && (
                               <span
                                 className="loading-spinner inline-spinner"
@@ -413,61 +428,73 @@ export default function VendorOverview({
                             )}
                           </td>
                           <td>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.25"
-                              inputMode="decimal"
-                              className="table-inline-input"
-                              aria-label={`${getLocalizedName(item, lang)} ${t("overview.colBought")}`}
-                              value={draft.purchased_qty}
-                              onChange={(e) => handleAutoRowChange(item, "purchased_qty", e.target.value)}
-                              onBlur={() => handleAutoRowBlur(item)}
-                            />
+                            <div className="inline-unit-cell">
+                              <input
+                                type="number"
+                                min="0"
+                                step={stepVal}
+                                inputMode="decimal"
+                                className="table-inline-input"
+                                aria-label={`${getLocalizedName(item, lang)} ${t("overview.colBought")}`}
+                                value={draft.purchased_qty}
+                                onChange={(e) => handleAutoRowChange(item, "purchased_qty", e.target.value)}
+                                onBlur={() => handleAutoRowBlur(item)}
+                              />
+                              <span className="small-note">{unit}</span>
+                            </div>
                           </td>
                           <td>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.5"
-                              inputMode="decimal"
-                              className="table-inline-input"
-                              aria-label={`${getLocalizedName(item, lang)} ${t("overview.colCostPerKg")}`}
-                              value={draft.unit_cost}
-                              onChange={(e) => handleAutoRowChange(item, "unit_cost", e.target.value)}
-                              onBlur={() => handleAutoRowBlur(item)}
-                            />
+                            <div className="inline-unit-cell">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                inputMode="decimal"
+                                className="table-inline-input"
+                                aria-label={`${getLocalizedName(item, lang)} ${t("overview.costPerUnit")}`}
+                                value={draft.unit_cost}
+                                onChange={(e) => handleAutoRowChange(item, "unit_cost", e.target.value)}
+                                onBlur={() => handleAutoRowBlur(item)}
+                              />
+                              <span className="small-note">/{unit}</span>
+                            </div>
                             <div className="small-note" style={{ fontSize: "11px" }}>
                               {formatINR(item.cost_total)}
                             </div>
                           </td>
                           <td>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.25"
-                              inputMode="decimal"
-                              className="table-inline-input"
-                              aria-label={`${getLocalizedName(item, lang)} ${t("overview.colSold")}`}
-                              value={draft.sold_qty}
-                              onChange={(e) => handleAutoRowChange(item, "sold_qty", e.target.value)}
-                              onBlur={() => handleAutoRowBlur(item)}
-                            />
+                            <div className="inline-unit-cell">
+                              <input
+                                type="number"
+                                min="0"
+                                step={stepVal}
+                                inputMode="decimal"
+                                className="table-inline-input"
+                                aria-label={`${getLocalizedName(item, lang)} ${t("overview.colSold")}`}
+                                value={draft.sold_qty}
+                                onChange={(e) => handleAutoRowChange(item, "sold_qty", e.target.value)}
+                                onBlur={() => handleAutoRowBlur(item)}
+                              />
+                              <span className="small-note">{unit}</span>
+                            </div>
                           </td>
                           <td>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.5"
-                              inputMode="decimal"
-                              className="table-inline-input"
-                              aria-label={`${getLocalizedName(item, lang)} ${t("overview.colSellPerKg")}`}
-                              value={draft.unit_price}
-                              onChange={(e) => handleAutoRowChange(item, "unit_price", e.target.value)}
-                              onBlur={() => handleAutoRowBlur(item)}
-                            />
+                            <div className="inline-unit-cell">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                inputMode="decimal"
+                                className="table-inline-input"
+                                aria-label={`${getLocalizedName(item, lang)} ${t("overview.sellingPrice")}`}
+                                value={draft.unit_price}
+                                onChange={(e) => handleAutoRowChange(item, "unit_price", e.target.value)}
+                                onBlur={() => handleAutoRowBlur(item)}
+                              />
+                              <span className="small-note">/{unit}</span>
+                            </div>
                           </td>
-                          <td>{item.unsold_qty}</td>
+                          <td>{formatQuantityUnit(item.unsold_qty, unit)}</td>
                           <td>{formatINR(item.revenue_total)}</td>
                           <td>{formatINR(item.profit)}</td>
                         </tr>

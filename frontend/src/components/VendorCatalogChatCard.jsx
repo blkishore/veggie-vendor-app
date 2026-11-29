@@ -199,6 +199,11 @@ export default function VendorCatalogChatCard({
                   <div className="order-actions" style={{ marginTop: "4px" }}>
                     <span className={`status-pill ${badgeClass}`}>{badgeLabel}</span>
                     {it.category && <span className="status-pill">{it.category}</span>}
+                    {it.price_source && (
+                      <span className="status-pill">
+                        {it.price_source === "live_web" ? "🌐 Live price" : "📊 Market rate"}
+                      </span>
+                    )}
                   </div>
                 </div>
                 {action !== "pause" && (

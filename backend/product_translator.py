@@ -121,6 +121,12 @@ _PRODUCE_LEXICON: list[tuple[str, str, str, str, str, str]] = [
     ("Rose Apple", "ஜம்பு நாவல்", "जामरूल", "kg", "fruits", "jambu,panneer koyya,water apple,rose apple"),
     ("Groundnut", "வேர்க்கடலை", "मूंगफली", "kg", "vegetable", "verkadalai,nilakkadalai,moongphali,groundnut,peanut"),
     ("Sweet Corn", "இனிப்பு சோளம்", "स्वीट कॉर्न", "piece", "vegetable", "inippu cholam,sweet corn"),
+    # Daily count & kitchen essentials
+    ("Eggs", "முட்டை", "अंडा", "piece", "essentials", "egg,eggs,muttai,mutta,nattu muttai,anda,ande,country egg"),
+    ("Milk", "பால்", "दूध", "liter", "essentials", "paal,pal,doodh,milk"),
+    ("Curd", "தயிர்", "दही", "pack", "essentials", "thayir,dahi,curd,yogurt"),
+    ("Paneer", "பன்னீர்", "पनीर", "pack", "essentials", "paneer,panir,cottage cheese"),
+    ("Bread", "பிரெட்", "ब्रेड", "pack", "essentials", "bread,pav"),
 ]
 
 

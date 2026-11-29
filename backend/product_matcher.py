@@ -14,16 +14,55 @@ def _normalize(text: str) -> str:
     return re.sub(r"[\W_]+", " ", (text or "").lower(), flags=re.UNICODE).strip()
 
 
+_QTY_WITH_UNIT_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(kilograms?|kilogram|kgs?|kilos?|gms?|grams?|gm|g|dozens?|dozen|bunches?|bunch|kattu|pieces?|pcs?|pc|nos|units?|unit|count|liters?|litres?|l|packs?|pkt|trays?|tray|கிலோ|கிராம்|கட்டு|டஜன்|பீஸ்|किलो|ग्राम|गड्डी|दर्जन|पीस)?",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _normalize_qty_and_unit(val: float, raw_unit: str | None) -> tuple[float, str | None]:
+    u = (raw_unit or "").strip().lower()
+    if not u:
+        return val, None
+    if u in {"g", "gm", "gms", "gram", "grams", "கிராம்", "ग्राम"}:
+        return round(max(val / 1000.0, 0.05), 3), "kg"
+    if u in {"dozen", "dozens", "டஜன்", "दर्जन"}:
+        return round(val * 12, 2), "piece"
+    if u in {"kg", "kgs", "kilo", "kilos", "kilogram", "kilograms", "கிலோ", "किलो"}:
+        return val, "kg"
+    if u in {"bunch", "bunches", "kattu", "கட்டு", "गड्डी"}:
+        return val, "bunch"
+    if u in {"piece", "pieces", "pc", "pcs", "nos", "unit", "units", "count", "பீஸ்", "पीस"}:
+        return val, "piece"
+    if u in {"pack", "packs", "pkt", "tray", "trays"}:
+        return val, "pack"
+    if u in {"l", "liter", "litre", "liters", "litres"}:
+        return val, "liter"
+    return val, None
+
+
 def _extract_quantity_hint(chunk: str) -> float | None:
-    """Pull a numeric quantity hint from a chunk like 'thakkali 2kg' or '0.5 kg onion'."""
-    match = re.search(r"(\d+(?:\.\d+)?)", chunk or "")
+    """Pull a normalized numeric quantity hint (e.g. '500g' -> 0.5, '1 dozen' -> 12)."""
+    match = _QTY_WITH_UNIT_RE.search(chunk or "")
     if not match:
         return None
     try:
         value = float(match.group(1))
     except ValueError:
         return None
-    return value if value > 0 else None
+    if value <= 0:
+        return None
+    qty, _ = _normalize_qty_and_unit(value, match.group(2))
+    return qty
+
+
+def _extract_unit_hint(chunk: str) -> str | None:
+    """Extract normalized unit hint from a chunk when present."""
+    match = _QTY_WITH_UNIT_RE.search(chunk or "")
+    if not match or not match.group(2):
+        return None
+    _, unit = _normalize_qty_and_unit(float(match.group(1)), match.group(2))
+    return unit
 
 
 class ProductMatcher:
@@ -90,16 +129,19 @@ class ProductMatcher:
         for chunk in chunks:
             best = self.match(chunk, top_k=1)
             quantity_hint = _extract_quantity_hint(chunk)
+            unit_hint = _extract_unit_hint(chunk)
             if best and best[0]["confidence"] >= min_confidence:
                 matched.append({
                     "input_text": chunk,
                     "quantity_hint": quantity_hint,
+                    "unit_hint": unit_hint or best[0]["product"].get("unit") or "kg",
                     **best[0],
                 })
             else:
                 matched.append({
                     "input_text": chunk,
                     "quantity_hint": quantity_hint,
+                    "unit_hint": unit_hint,
                     "product": None,
                     "confidence": 0,
                 })

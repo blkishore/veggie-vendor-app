@@ -35,13 +35,25 @@ _UNIT_ALIASES = {
     "pc": "piece",
     "pcs": "piece",
     "nos": "piece",
-    "dozen": "piece",
+    "unit": "piece",
+    "units": "piece",
+    "count": "piece",
+    "பீஸ்": "piece",
+    "पीस": "piece",
+    "dozen": "dozen",
+    "dozens": "dozen",
+    "டஜன்": "dozen",
+    "दर्जन": "dozen",
     "liter": "liter",
     "litre": "liter",
+    "liters": "liter",
+    "litres": "liter",
     "l": "liter",
     "pack": "pack",
     "packs": "pack",
     "pkt": "pack",
+    "tray": "pack",
+    "trays": "pack",
 }
 
 _PRICE_PATTERNS = [
@@ -51,7 +63,7 @@ _PRICE_PATTERNS = [
 ]
 
 _QTY_UNIT_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(kilograms?|kilogram|kgs?|kilos?|gms?|grams?|gm|g|bunches?|bunch|kattu|pieces?|pcs?|pc|nos|dozen|liters?|litres?|l|packs?|pkt|கிலோ|கிராம்|கட்டு|किलो|ग्राम|गड्डी)\b",
+    r"(\d+(?:\.\d+)?)\s*(kilograms?|kilogram|kgs?|kilos?|gms?|grams?|gm|g|dozens?|dozen|bunches?|bunch|kattu|pieces?|pcs?|pc|nos|units?|unit|count|liters?|litres?|l|packs?|pkt|trays?|tray|கிலோ|கிராம்|கட்டு|டஜன்|பீஸ்|किलो|ग्राम|गड्डी|दर्जन|पीस)(?!\w)",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -144,6 +156,9 @@ def _parse_vendor_clause(clause: str, existing_products: list[dict]) -> dict | N
         if norm_unit == "g":
             stock = round(qty_val / 1000.0, 3)
             unit = "kg"
+        elif norm_unit == "dozen":
+            stock = round(qty_val * 12, 2)
+            unit = "piece"
         else:
             stock = qty_val
             unit = norm_unit
@@ -278,6 +293,8 @@ def _extract_customer_qty(clause: str) -> float:
         u = _UNIT_ALIASES.get(qm.group(2).lower(), qm.group(2).lower())
         if u == "g":
             return round(max(val / 1000.0, 0.1), 2)
+        if u == "dozen":
+            return round(val * 12, 2)
         return val
     num = re.search(r"(\d+(?:\.\d+)?)", clause)
     if num:

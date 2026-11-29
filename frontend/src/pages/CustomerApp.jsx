@@ -2,6 +2,7 @@ import { Outlet, useNavigate } from "react-router-dom";
 import AppHeader from "../components/AppHeader.jsx";
 import AuthPage from "./AuthPage.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
+import { CustomerCartProvider } from "../context/CustomerCartContext.jsx";
 import { useLanguage } from "../context/LanguageContext.jsx";
 
 export default function CustomerApp() {
@@ -20,6 +21,7 @@ export default function CustomerApp() {
   }
 
   const canAccess = auth?.user?.role === "customer";
+  const buyer = auth?.profile;
 
   return (
     <div className="app-shell">
@@ -30,7 +32,14 @@ export default function CustomerApp() {
           {t("common.checkingAccount")}
         </div>
       ) : canAccess ? (
-        <Outlet context={{ auth }} />
+        <CustomerCartProvider
+          buyerId={buyer?.id}
+          preferredVendorId={buyer?.preferred_vendor_id}
+          defaultCustomerName={buyer?.name || auth?.user?.name || ""}
+          defaultCustomerPhone={buyer?.phone || auth?.user?.phone || ""}
+        >
+          <Outlet context={{ auth }} />
+        </CustomerCartProvider>
       ) : (
         <main>
           {sessionError && <div className="status-message error" role="alert">{sessionError}</div>}

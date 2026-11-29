@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, formatINR, todayISO } from "../api.js";
+import CategorySlider from "../components/CategorySlider.jsx";
 import InfoHint from "../components/InfoHint.jsx";
 import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.jsx";
 import VendorCatalogChatCard from "../components/VendorCatalogChatCard.jsx";
@@ -12,6 +13,7 @@ const initialForm = {
   product_id: "",
   new_name: "",
   new_unit: "kg",
+  new_category: "vegetable",
   new_name_ta: "",
   new_name_hi: "",
   price: "",
@@ -33,6 +35,8 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
   const [addingTodayId, setAddingTodayId] = useState(null);
   const [cardEdits, setCardEdits] = useState({});
   const [savingCardId, setSavingCardId] = useState(null);
+  const [fetchingPrice, setFetchingPrice] = useState(false);
+  const [priceHint, setPriceHint] = useState("");
   const cardTimersRef = useRef({});
   const dirtyCardsRef = useRef({});
   const [form, setForm] = useState(initialForm);
@@ -93,6 +97,31 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
   function resetForm() {
     setForm(initialForm);
     setSelectedFile(null);
+    setPriceHint("");
+  }
+
+  async function suggestMarketPrice(name, unit, forceOverwrite = false) {
+    const targetName = (name || "").trim();
+    if (!targetName) return;
+    setFetchingPrice(true);
+    try {
+      const info = await api.getMarketPrice(targetName, unit || "kg");
+      if (info?.price != null) {
+        setForm((prev) => {
+          if (!forceOverwrite && prev.price !== "") return prev;
+          return { ...prev, price: String(info.price) };
+        });
+        setPriceHint(
+          info.source === "live_web"
+            ? t("products.autoPriceLive", { price: formatINR(info.price), unit: info.unit || unit })
+            : t("products.autoPriceBaseline", { price: formatINR(info.price), unit: info.unit || unit })
+        );
+      }
+    } catch {
+      // Non-fatal fallback: vendor can enter manually
+    } finally {
+      setFetchingPrice(false);
+    }
   }
 
   async function handleVisionScanPick(event) {
@@ -161,17 +190,34 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
         const createdProduct = await api.createProduct({
           name: form.new_name.trim(),
           unit: form.new_unit || "kg",
+          category: form.new_category || "vegetable",
           ...(form.new_name_ta.trim() && { name_ta: form.new_name_ta.trim() }),
           ...(form.new_name_hi.trim() && { name_hi: form.new_name_hi.trim() }),
         });
         targetProductId = createdProduct.id;
       }
 
+      let finalPrice = form.price !== "" ? Number(form.price) : null;
+      if (finalPrice === null || !Number.isFinite(finalPrice)) {
+        const lookupName = isNewProduct
+          ? form.new_name.trim()
+          : products.find((p) => Number(p.id) === Number(targetProductId))?.name || "";
+        const lookupUnit = isNewProduct
+          ? form.new_unit || "kg"
+          : products.find((p) => Number(p.id) === Number(targetProductId))?.unit || "kg";
+        try {
+          const market = await api.getMarketPrice(lookupName, lookupUnit);
+          finalPrice = Number(market?.price ?? 0);
+        } catch {
+          finalPrice = 0;
+        }
+      }
+
       if (selectedFile) {
         const compressed = await compressImageFile(selectedFile);
         const body = new FormData();
         body.append("product_id", String(targetProductId));
-        body.append("price", String(Number(form.price)));
+        body.append("price", String(finalPrice));
         body.append("available", form.available ? "true" : "false");
         if (form.stock !== "") body.append("stock", String(Number(form.stock)));
         body.append("file", compressed);
@@ -179,7 +225,7 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
       } else {
         await api.upsertVendorProduct(vendorId, {
           product_id: targetProductId,
-          price: Number(form.price),
+          price: finalPrice,
           available: form.available,
           ...(form.stock !== "" && { stock: Number(form.stock) }),
           image_url: form.image_url.trim(),
@@ -518,7 +564,15 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
               <select
                 id="catalog-product"
                 value={isAddingNew && products.length === 0 ? NEW_PRODUCT_VALUE : form.product_id}
-                onChange={(event) => setForm({ ...form, product_id: event.target.value })}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setPriceHint("");
+                  setForm((prev) => ({ ...prev, product_id: val, price: val === NEW_PRODUCT_VALUE ? prev.price : "" }));
+                  if (val && val !== NEW_PRODUCT_VALUE) {
+                    const chosen = products.find((p) => String(p.id) === val);
+                    if (chosen) suggestMarketPrice(chosen.name, chosen.unit, true);
+                  }
+                }}
                 required
               >
                 <option value="" disabled>{t("overview.selectProduct")}</option>
@@ -531,7 +585,22 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
               </select>
             </div>
             <div className="field">
-              <label htmlFor="catalog-price">{t("products.pricePerUnit")}</label>
+              <div className="password-label-row">
+                <label htmlFor="catalog-price">{t("products.pricePerUnit")}</label>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={fetchingPrice}
+                  onClick={() => {
+                    const chosen = products.find((p) => String(p.id) === String(form.product_id));
+                    const nm = isAddingNew ? form.new_name : chosen?.name;
+                    const un = isAddingNew ? form.new_unit : chosen?.unit;
+                    suggestMarketPrice(nm, un, true);
+                  }}
+                >
+                  {fetchingPrice ? t("common.pleaseWait") : `🌐 ${t("products.fetchAutoPrice")}`}
+                </button>
+              </div>
               <input
                 id="catalog-price"
                 type="number"
@@ -540,9 +609,9 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                 inputMode="decimal"
                 value={form.price}
                 onChange={(event) => setForm({ ...form, price: event.target.value })}
-                placeholder="e.g. 32.00"
-                required
+                placeholder={t("products.priceAutoPlaceholder")}
               />
+              {priceHint && <span className="small-note">{priceHint}</span>}
             </div>
             <div className="field">
               <label htmlFor="catalog-stock">{t("products.availableStock")}</label>
@@ -560,51 +629,69 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
           </div>
 
           {isAddingNew && (
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="new-product-name">{t("products.newProductName")}</label>
-                <input
-                  id="new-product-name"
-                  type="text"
-                  value={form.new_name}
-                  onChange={(event) => setForm({ ...form, new_name: event.target.value })}
-                  placeholder={t("products.newProductPlaceholder")}
-                  required
+            <>
+              <div style={{ marginBottom: "10px" }}>
+                <span className="field-label" style={{ display: "block", marginBottom: "6px" }}>
+                  {t("products.categorySliderAria")}
+                </span>
+                <CategorySlider
+                  value={form.new_category}
+                  onChange={(cat) => setForm((p) => ({ ...p, new_category: cat }))}
+                  showAll={false}
+                  allowEssentials={true}
                 />
               </div>
-              <div className="field" style={{ maxWidth: "170px" }}>
-                <label htmlFor="new-product-unit">{t("products.unitLabel")}</label>
-                <select
-                  id="new-product-unit"
-                  value={form.new_unit}
-                  onChange={(event) => setForm({ ...form, new_unit: event.target.value })}
-                >
-                  <option value="kg">{t("products.unitKg")}</option>
-                  <option value="bunch">{t("products.unitBunch")}</option>
-                  <option value="piece">{t("products.unitPiece")}</option>
-                  <option value="liter">{t("products.unitLiter")}</option>
-                  <option value="pack">{t("products.unitPack")}</option>
-                </select>
+              <div className="field-row">
+                <div className="field">
+                  <label htmlFor="new-product-name">{t("products.newProductName")}</label>
+                  <input
+                    id="new-product-name"
+                    type="text"
+                    value={form.new_name}
+                    onChange={(event) => setForm({ ...form, new_name: event.target.value })}
+                    onBlur={() => {
+                      if (form.new_name.trim() && form.price === "") {
+                        suggestMarketPrice(form.new_name.trim(), form.new_unit, false);
+                      }
+                    }}
+                    placeholder={t("products.newProductPlaceholder")}
+                    required
+                  />
+                </div>
+                <div className="field" style={{ maxWidth: "170px" }}>
+                  <label htmlFor="new-product-unit">{t("products.unitLabel")}</label>
+                  <select
+                    id="new-product-unit"
+                    value={form.new_unit}
+                    onChange={(event) => setForm({ ...form, new_unit: event.target.value })}
+                  >
+                    <option value="kg">{t("products.unitKg")}</option>
+                    <option value="piece">{t("products.unitPiece")}</option>
+                    <option value="bunch">{t("products.unitBunch")}</option>
+                    <option value="pack">{t("products.unitPack")}</option>
+                    <option value="liter">{t("products.unitLiter")}</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="new-product-ta">{t("products.nameTaOptional")}</label>
+                  <input
+                    id="new-product-ta"
+                    type="text"
+                    value={form.new_name_ta}
+                    onChange={(event) => setForm({ ...form, new_name_ta: event.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="new-product-hi">{t("products.nameHiOptional")}</label>
+                  <input
+                    id="new-product-hi"
+                    type="text"
+                    value={form.new_name_hi}
+                    onChange={(event) => setForm({ ...form, new_name_hi: event.target.value })}
+                  />
+                </div>
               </div>
-              <div className="field">
-                <label htmlFor="new-product-ta">{t("products.nameTaOptional")}</label>
-                <input
-                  id="new-product-ta"
-                  type="text"
-                  value={form.new_name_ta}
-                  onChange={(event) => setForm({ ...form, new_name_ta: event.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="new-product-hi">{t("products.nameHiOptional")}</label>
-                <input
-                  id="new-product-hi"
-                  type="text"
-                  value={form.new_name_hi}
-                  onChange={(event) => setForm({ ...form, new_name_hi: event.target.value })}
-                />
-              </div>
-            </div>
+            </>
           )}
 
           <div className="field" style={{ marginBottom: "14px" }}>
@@ -694,9 +781,12 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
           </span>
         </div>
         {catalog.length > 0 && (() => {
-          const categories = Array.from(
-            new Set(catalog.map((item) => item.category || "vegetable"))
-          );
+          const categoryCounts = {
+            all: catalog.length,
+            vegetable: catalog.filter((it) => (it.category || "vegetable") === "vegetable").length,
+            fruits: catalog.filter((it) => (it.category || "vegetable") === "fruits").length,
+            essentials: catalog.filter((it) => (it.category || "vegetable") === "essentials").length,
+          };
           const categoryLabel = (cat) => {
             const k = `products.cat.${cat}`;
             return t(k) === k ? cat : t(k);
@@ -707,32 +797,13 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
               : catalog.filter((item) => (item.category || "vegetable") === categoryFilter);
           return (
             <>
-              <div className="mode-tabs" role="tablist" aria-label={t("products.categoryAll")} style={{ marginBottom: "12px" }}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={categoryFilter === "all"}
-                  className={`mode-tab${categoryFilter === "all" ? " active" : ""}`}
-                  onClick={() => setCategoryFilter("all")}
-                >
-                  {t("products.categoryAll")} ({catalog.length})
-                </button>
-                {categories.map((cat) => {
-                  const count = catalog.filter((it) => (it.category || "vegetable") === cat).length;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="tab"
-                      aria-selected={categoryFilter === cat}
-                      className={`mode-tab${categoryFilter === cat ? " active" : ""}`}
-                      onClick={() => setCategoryFilter(cat)}
-                    >
-                      {categoryLabel(cat)} ({count})
-                    </button>
-                  );
-                })}
-              </div>
+              <CategorySlider
+                value={categoryFilter}
+                onChange={setCategoryFilter}
+                counts={categoryCounts}
+                showAll={true}
+                allowEssentials={categoryCounts.essentials > 0}
+              />
               <div className="product-grid">
                 {filteredCatalog.map((item) => {
                   const unit = unitById.get(item.product_id) || item.unit || "unit";

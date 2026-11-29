@@ -167,4 +167,8 @@ test("appUpdate helpers detect newer server build and enforce min_supported_buil
   assert.equal(translate("en", "update.downloadBtn"), "Download Update");
   assert.equal(translate("ta", "update.downloadBtn"), "அப்டேட் பதிவிறக்கு");
   assert.equal(translate("hi", "update.downloadBtn"), "अपडेट डाउनलोड करें");
+  assert.equal(translate("en", "products.cat.fruits"), "Fruits");
+  assert.equal(translate("ta", "products.cat.essentials"), "முட்டை & தினசரி");
+  assert.equal(translate("hi", "bill.grandTotal"), "कुल बिल");
+  assert.equal(translate("en", "cart.proceedToPayment"), "Proceed to Payment");
 });

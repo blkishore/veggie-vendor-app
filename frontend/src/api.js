@@ -325,6 +325,11 @@ export const api = {
     }),
   getMySupportFeedback: () => request("/support/feedback"),
   getAppVersion: () => request("/app-version"),
+  getMarketPrice: (name, unit = "") => {
+    const qs = new URLSearchParams({ name: String(name || "") });
+    if (unit) qs.set("unit", unit);
+    return request(`/market-prices?${qs.toString()}`);
+  },
   resolveAssetUrl: (url) => {
     if (!url) return "";
     if (url.startsWith("http://") || url.startsWith("https://")) return url;

@@ -49,6 +49,7 @@ from storage import delete_photo_file, get_photo_bytes, get_storage_status, save
 from vision_scanner import is_vision_enabled, scan_produce_or_bill_image
 from voice_transcribe import is_groq_whisper_enabled, transcribe_audio_bytes
 from app_version import get_app_version_info
+from market_prices import fetch_market_price
 import mongo_store
 import turso_dbapi
 
@@ -1197,6 +1198,24 @@ def create_product():
     return jsonify(product.to_dict()), (201 if created else 200)
 
 
+@app.get("/api/market-prices")
+def get_market_price():
+    """Fetch suggested Indian retail INR price per unit for a produce/essential item."""
+    name = (request.args.get("name") or request.args.get("q") or "").strip()
+    unit = (request.args.get("unit") or "").strip() or None
+    if not name:
+        return jsonify({"error": "name query parameter is required"}), 400
+    try:
+        info = fetch_market_price(
+            name,
+            unit=unit,
+            allow_live_web=not bool(app.config.get("TESTING")),
+        )
+        return jsonify(info)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 # ---------- Vendors ----------
 
 @app.get("/api/vendors/<int:vendor_id>")
@@ -2025,11 +2044,36 @@ def vendor_chat_catalog(vendor_id):
 
     if not parsed_items:
         return jsonify({
-            "reply": "I couldn't recognize any produce items. Try e.g. 'thakkali 40 rs 20kg, vendakkai 50 rs 10kg'.",
+            "reply": "I couldn't recognize any produce items. Try e.g. 'thakkali 40 rs 20kg, vendakkai 50 rs 10kg, eggs 12 pcs'.",
             "items": [],
             "applied_count": 0,
             "engine": engine,
         })
+
+    # Auto-fill retail market price whenever vendor omitted price and has no prior listing price.
+    existing_vp_by_pid = {
+        vp.product_id: vp for vp in VendorProduct.query.filter_by(vendor_id=vendor_id).all()
+    }
+    for it in parsed_items:
+        if str(it.get("action") or "upsert").lower() != "upsert":
+            continue
+        if it.get("price") is None:
+            pid = it.get("product_id")
+            existing_vp = existing_vp_by_pid.get(int(pid)) if pid is not None else None
+            if existing_vp and float(existing_vp.price or 0) > 0:
+                it["price"] = float(existing_vp.price)
+                it["price_source"] = "vendor_existing"
+            else:
+                try:
+                    market_info = fetch_market_price(
+                        str(it.get("name") or it.get("raw_name") or ""),
+                        unit=it.get("unit") or "kg",
+                        allow_live_web=not bool(app.config.get("TESTING")),
+                    )
+                    it["price"] = float(market_info["price"])
+                    it["price_source"] = market_info["source"]
+                except Exception:
+                    pass
 
     if not apply_changes:
         summary = ", ".join(
@@ -2587,6 +2631,24 @@ def create_order():
     for vp, qty in stock_updates:
         vp.stock = round(vp.stock - qty, 2)
 
+    raw_note_parts = []
+    payment_mode_pref = str(data.get("payment_mode") or "").strip()
+    if payment_mode_pref:
+        raw_note_parts.append(f"Pay: {payment_mode_pref}")
+    pickup_slot = str(data.get("pickup_slot") or "").strip()
+    if pickup_slot and mode == "pickup":
+        raw_note_parts.append(f"Slot: {pickup_slot}")
+    delivery_address = str(data.get("delivery_address") or "").strip()
+    if delivery_address and mode == "delivery":
+        raw_note_parts.append(f"Addr: {delivery_address}")
+    contact_phone = str(data.get("contact_phone") or "").strip()
+    if contact_phone:
+        raw_note_parts.append(f"Ph: {contact_phone}")
+    custom_note = str(data.get("note") or data.get("tracking_note") or "").strip()
+    if custom_note:
+        raw_note_parts.append(custom_note)
+    order_tracking_note = (" · ".join(raw_note_parts))[:240] or None
+
     order = Order(
         vendor_id=vendor_id,
         buyer_id=buyer_id,
@@ -2595,6 +2657,7 @@ def create_order():
         status="pending",
         delivery_stage="placed",
         tracking_code=f"VV{secrets.token_hex(4).upper()}",
+        tracking_note=order_tracking_note,
         tracking_updated_at=datetime.now(timezone.utc),
     )
     db.session.add(order)
@@ -2607,11 +2670,14 @@ def create_order():
     db.session.flush()
 
     items_summary = format_order_items_summary(order.items)
+    event_desc = f"{items_summary} · Total ₹{round(total, 2):.2f}"
+    if order_tracking_note:
+        event_desc = f"{event_desc} · {order_tracking_note}"
     _record_order_event(
         order.id,
         "placed",
         f"Order #{order.id} placed ({mode})",
-        f"{items_summary} · Total ₹{round(total, 2):.2f}",
+        event_desc,
         actor_role="customer",
     )
     db.session.commit()
