@@ -233,7 +233,70 @@ a {
 }
 
 .auth-heading {
-  margin-bottom: 24px;
+  margin-bottom: 18px;
+}
+
+.role-slider {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px;
+  margin-bottom: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--green-50, #f1f6f1);
+  overflow: hidden;
+}
+
+.role-slider-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 3px 10px rgb(23 60 44 / 12%);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.role-slider.is-vendor .role-slider-thumb {
+  transform: translateX(100%);
+}
+
+.role-slider-option {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: clamp(12.5px, 3.4vw, 14px);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.role-slider-option.is-active {
+  color: var(--green-900);
+  font-weight: 700;
+}
+
+.role-slider-option:disabled {
+  opacity: 0.72;
+  cursor: default;
 }
 
 .auth-heading h2 {

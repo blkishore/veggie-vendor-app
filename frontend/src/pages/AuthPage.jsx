@@ -11,7 +11,7 @@ export default function AuthPage({ onLogin }) {
     store_name: "",
     phone: "",
     password: "",
-    role: "vendor",
+    role: "customer",
   });
   const [resetForm, setResetForm] = useState({
     phone: "",
@@ -49,7 +49,7 @@ export default function AuthPage({ onLogin }) {
         ? await api.login({
           phone: form.phone.trim(),
           password: form.password,
-          ...(explicitRole ? { role: explicitRole } : {}),
+          role: explicitRole || form.role,
         })
         : await api.register(body);
 
@@ -75,7 +75,7 @@ export default function AuthPage({ onLogin }) {
 
     if (resetForm.step === "request") {
       const phone = resetForm.phone.trim();
-      const targetRole = explicitRole || resetForm.role || null;
+      const targetRole = explicitRole || resetForm.role || form.role || null;
       if (!phone) return;
       setSubmitting(true);
       try {
@@ -150,7 +150,7 @@ export default function AuthPage({ onLogin }) {
     if (nextMode === "reset") {
       setResetForm({
         phone: form.phone.trim(),
-        role: "",
+        role: form.role,
         step: "request",
         otpDelivered: false,
         otp: "",
@@ -162,8 +162,20 @@ export default function AuthPage({ onLogin }) {
     setMode(nextMode);
   }
 
+  function selectRole(nextRole) {
+    if (submitting) return;
+    if (isResetting && resetForm.step === "confirm") return;
+    setError(null);
+    setRoleChoices(null);
+    setForm((prev) => ({ ...prev, role: nextRole }));
+    if (isResetting) {
+      setResetForm((prev) => ({ ...prev, role: nextRole }));
+    }
+  }
+
   const isRegistering = mode === "register";
   const isResetting = mode === "reset";
+  const activeRole = isResetting && resetForm.role ? resetForm.role : form.role;
 
   return (
     <div className="auth-layout">
@@ -194,6 +206,36 @@ export default function AuthPage({ onLogin }) {
                 ? t("auth.createDesc")
                 : t("auth.welcomeDesc")}
           </p>
+        </div>
+
+        <div
+          className={`role-slider${activeRole === "vendor" ? " is-vendor" : ""}`}
+          role="tablist"
+          aria-label={t("auth.roleLabel")}
+        >
+          <span className="role-slider-thumb" aria-hidden="true" />
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeRole === "customer"}
+            className={`role-slider-option${activeRole === "customer" ? " is-active" : ""}`}
+            disabled={submitting || (isResetting && resetForm.step === "confirm")}
+            onClick={() => selectRole("customer")}
+          >
+            <span aria-hidden="true">🧺</span>
+            <span>{t("auth.roleCustomer")}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeRole === "vendor"}
+            className={`role-slider-option${activeRole === "vendor" ? " is-active" : ""}`}
+            disabled={submitting || (isResetting && resetForm.step === "confirm")}
+            onClick={() => selectRole("vendor")}
+          >
+            <span aria-hidden="true">📊</span>
+            <span>{t("auth.roleVendor")}</span>
+          </button>
         </div>
 
         {error && (
@@ -377,38 +419,21 @@ export default function AuthPage({ onLogin }) {
               </div>
             </div>
 
-            {isRegistering && (
-              <>
-                <div className="field-row">
-                  <div className="field">
-                    <label htmlFor="account-role">{t("auth.roleLabel")}</label>
-                    <select
-                      id="account-role"
-                      value={form.role}
-                      onChange={(event) => setForm({ ...form, role: event.target.value })}
-                    >
-                      <option value="vendor">{t("auth.roleVendor")}</option>
-                      <option value="customer">{t("auth.roleCustomer")}</option>
-                    </select>
-                  </div>
+            {isRegistering && form.role === "vendor" && (
+              <div className="field-row">
+                <div className="field">
+                  <label htmlFor="store-name">
+                    {t("auth.storeName")} <span className="small-note">({t("common.optional")})</span>
+                  </label>
+                  <input
+                    id="store-name"
+                    autoComplete="organization"
+                    value={form.store_name}
+                    onChange={(event) => setForm({ ...form, store_name: event.target.value })}
+                    placeholder={t("auth.storeNamePlaceholder")}
+                  />
                 </div>
-                {form.role === "vendor" && (
-                  <div className="field-row">
-                    <div className="field">
-                      <label htmlFor="store-name">
-                        {t("auth.storeName")} <span className="small-note">({t("common.optional")})</span>
-                      </label>
-                      <input
-                        id="store-name"
-                        autoComplete="organization"
-                        value={form.store_name}
-                        onChange={(event) => setForm({ ...form, store_name: event.target.value })}
-                        placeholder={t("auth.storeNamePlaceholder")}
-                      />
-                    </div>
-                  </div>
-                )}
-              </>
+              </div>
             )}
 
             <button className="primary" type="submit" disabled={submitting}>
