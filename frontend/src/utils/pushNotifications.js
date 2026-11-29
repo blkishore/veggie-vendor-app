@@ -22,6 +22,28 @@ export function getLastRegisteredPushToken() {
 }
 
 /**
+ * Show a browser Notification when running on web and permission is already granted.
+ */
+export function notifyBrowserIfPermitted(title, body) {
+  if (
+    isNativePushSupported() ||
+    typeof window === "undefined" ||
+    typeof Notification === "undefined" ||
+    Notification.permission !== "granted"
+  ) {
+    return;
+  }
+  try {
+    new Notification(title || "Veggie Vendor", {
+      body: body || "",
+      icon: "/pwa-192.png",
+    });
+  } catch {
+    // Non-fatal in browsers disallowing direct Notification constructor
+  }
+}
+
+/**
  * Initialize Capacitor Firebase Cloud Messaging registration and listeners.
  * Returns a cleanup callback (safe no-op when running in web browser / SSR).
  */
@@ -36,6 +58,20 @@ export async function registerDevicePushNotifications({
 
   const handles = [];
   try {
+    try {
+      await PushNotifications.createChannel?.({
+        id: "veggie_alerts",
+        name: "Order & Store Alerts",
+        description: "New customer orders, status updates, and payment confirmations",
+        importance: 5,
+        visibility: 1,
+        sound: "default",
+        vibration: true,
+      });
+    } catch {
+      // createChannel is Android-only
+    }
+
     let permStatus = await PushNotifications.checkPermissions();
     if (permStatus.receive === "prompt") {
       permStatus = await PushNotifications.requestPermissions();
@@ -49,6 +85,14 @@ export async function registerDevicePushNotifications({
         if (token?.value) {
           lastRegisteredToken = token.value;
           onToken?.(token.value, Capacitor.getPlatform?.() || "android");
+        }
+      }),
+    );
+
+    handles.push(
+      await PushNotifications.addListener("registrationError", (err) => {
+        if (typeof console !== "undefined") {
+          console.warn("FCM registration failed:", err);
         }
       }),
     );

@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from typing import Any
 
 import httpx
 import jwt
+
+logger = logging.getLogger(__name__)
 
 _OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
@@ -116,7 +119,13 @@ def send_push_to_tokens(
                 "token": token,
                 "notification": {"title": title, "body": body},
                 "data": str_data,
-                "android": {"priority": "high"},
+                "android": {
+                    "priority": "high",
+                    "notification": {
+                        "channel_id": "veggie_alerts",
+                        "sound": "default",
+                    },
+                },
             }
         }
         try:
@@ -125,9 +134,11 @@ def send_push_to_tokens(
                 sent += 1
             else:
                 failed += 1
+                logger.warning("FCM send failed (%s): %s", res.status_code, res.text[:240])
                 if res.status_code == 404 or "UNREGISTERED" in res.text:
                     unregistered.append(token)
-        except Exception:
+        except Exception as exc:
             failed += 1
+            logger.warning("FCM send exception: %s", exc)
 
     return {"sent": sent, "failed": failed, "unregistered_tokens": unregistered}

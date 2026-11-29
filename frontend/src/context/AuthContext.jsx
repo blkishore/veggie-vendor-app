@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { api } from "../api.js";
 import {
   getLastRegisteredPushToken,
+  notifyBrowserIfPermitted,
   registerDevicePushNotifications,
 } from "../utils/pushNotifications.js";
 
@@ -35,6 +36,7 @@ export function AuthProvider({ children }) {
         for (const m of list) seenMsgIdsRef.current.add(m.id);
         if (newestUnread) {
           setPushBanner({ title: newestUnread.title, body: newestUnread.body });
+          notifyBrowserIfPermitted(newestUnread.title, newestUnread.body);
         }
       }
     } catch {

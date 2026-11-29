@@ -1,5 +1,10 @@
 {
   "appId": "com.veggievendor.app",
   "appName": "Veggie Vendor",
-  "webDir": "dist"
+  "webDir": "dist",
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
 }
