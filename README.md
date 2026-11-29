@@ -184,8 +184,9 @@ docker compose exec backend python seed.py
 
 - **PWA:** Built-in via `vite-plugin-pwa` (`manifest.webmanifest` + Workbox offline caching + IndexedDB stock queue). Once hosted over HTTPS, users can install it directly from Chrome/Safari.
 - **Android (Capacitor + FCM Push Notifications):**
-  1. Copy your Firebase Android config into [frontend/android/app/google-services.json](frontend/android/app/google-services.json) (e.g., from `E:\google-services\google-services.json`), and set `FIREBASE_SERVICE_ACCOUNT_JSON` on the backend to send push alerts.
-  2. Build and sync Android:
+  1. Copy your Firebase Android config into [frontend/android/app/google-services.json](frontend/android/app/google-services.json) (e.g., from `E:\google-services (1).json`), and set `FIREBASE_SERVICE_ACCOUNT_JSON` on the backend to send push alerts.
+  2. **Cloud APK build (GitHub Actions — no local Android Studio required):** Push to `main` or run the **CI** workflow manually (`workflow_dispatch`) in GitHub Actions with an optional `vite_api_base` input (e.g., `https://your-backend.onrender.com/api` or set repository variable `VITE_API_BASE`), then download the **`veggie-vendor-debug-apk`** (`app-debug.apk`) artifact.
+  3. **Local APK build:**
   ```powershell
   cd frontend
   npm run build
