@@ -14,6 +14,8 @@ _UNIT_ALIASES = {
     "kgs": "kg",
     "kilo": "kg",
     "kilos": "kg",
+    "kilogram": "kg",
+    "kilograms": "kg",
     "கிலோ": "kg",
     "किलो": "kg",
     "g": "g",
@@ -33,6 +35,7 @@ _UNIT_ALIASES = {
     "pc": "piece",
     "pcs": "piece",
     "nos": "piece",
+    "dozen": "piece",
     "liter": "liter",
     "litre": "liter",
     "l": "liter",
@@ -48,7 +51,7 @@ _PRICE_PATTERNS = [
 ]
 
 _QTY_UNIT_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(kgs?|kilos?|gms?|grams?|g|bunches?|bunch|kattu|pieces?|pcs?|pc|nos|liters?|litres?|l|packs?|pkt|கிலோ|கிராம்|கட்டு|किलो|ग्राम|गड्डी)\b",
+    r"(\d+(?:\.\d+)?)\s*(kilograms?|kilogram|kgs?|kilos?|gms?|grams?|gm|g|bunches?|bunch|kattu|pieces?|pcs?|pc|nos|dozen|liters?|litres?|l|packs?|pkt|கிலோ|கிராம்|கட்டு|किलो|ग्राम|गड्डी)\b",
     re.IGNORECASE | re.UNICODE,
 )
 

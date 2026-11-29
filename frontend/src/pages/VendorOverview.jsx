@@ -29,6 +29,9 @@ export default function VendorOverview({
   const { lang, t } = useLanguage();
   const [form, setForm] = useState(emptyForm);
   const [savingStock, setSavingStock] = useState(false);
+  const [editingRowId, setEditingRowId] = useState(null);
+  const [rowDraft, setRowDraft] = useState({ purchased_qty: "", unit_cost: "", sold_qty: "", unit_price: "" });
+  const [savingRowId, setSavingRowId] = useState(null);
   const [copyingPrev, setCopyingPrev] = useState(false);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncingOffline, setSyncingOffline] = useState(false);
@@ -202,6 +205,57 @@ export default function VendorOverview({
     }
   }
 
+  function startEditSummaryRow(item) {
+    setEditingRowId(item.product_id);
+    setRowDraft({
+      purchased_qty: String(item.purchased_qty ?? 0),
+      unit_cost: String(item.unit_cost ?? 0),
+      sold_qty: String(item.sold_qty ?? 0),
+      unit_price: String(item.unit_price ?? 0),
+    });
+    setError(null);
+    setNotice(null);
+  }
+
+  async function saveSummaryRow(item) {
+    setSavingRowId(item.product_id);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.addStockEntry({
+        vendor_id: vendorId,
+        product_id: Number(item.product_id),
+        stock_date: today,
+        purchased_qty: Number(rowDraft.purchased_qty || 0),
+        unit_cost: Number(rowDraft.unit_cost || 0),
+        sold_qty: Number(rowDraft.sold_qty || 0),
+        unit_price: Number(rowDraft.unit_price || 0),
+      });
+      setEditingRowId(null);
+      setNotice(t("overview.rowSaved", { name: getLocalizedName(item, lang) }));
+      await onRefresh();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingRowId(null);
+    }
+  }
+
+  function handleSelectStockProduct(productIdStr) {
+    const existing = summary?.items?.find((it) => Number(it.product_id) === Number(productIdStr));
+    if (existing) {
+      setForm({
+        product_id: productIdStr,
+        purchased_qty: String(existing.purchased_qty ?? ""),
+        unit_cost: String(existing.unit_cost ?? ""),
+        sold_qty: String(existing.sold_qty ?? ""),
+        unit_price: String(existing.unit_price ?? ""),
+      });
+    } else {
+      setForm({ ...form, product_id: productIdStr });
+    }
+  }
+
   const presetQuestions = [
     t("overview.preset1"),
     t("overview.preset2"),
@@ -263,25 +317,119 @@ export default function VendorOverview({
                     <tr>
                       <th>{t("overview.colProduct")}</th>
                       <th>{t("overview.colBought")}</th>
-                      <th>{t("overview.colSold")}</th>
-                      <th>{t("overview.colUnsold")}</th>
                       <th>{t("overview.colCost")}</th>
+                      <th>{t("overview.colSold")}</th>
                       <th>{t("overview.colRevenue")}</th>
+                      <th>{t("overview.colUnsold")}</th>
                       <th>{t("overview.colProfit")}</th>
+                      <th>{t("overview.colActions")}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.items.map((item) => (
-                      <tr key={item.id}>
-                        <td className="product-name">{getLocalizedName(item, lang)}</td>
-                        <td>{item.purchased_qty}</td>
-                        <td>{item.sold_qty}</td>
-                        <td>{item.unsold_qty}</td>
-                        <td>{formatINR(item.cost_total)}</td>
-                        <td>{formatINR(item.revenue_total)}</td>
-                        <td>{formatINR(item.profit)}</td>
-                      </tr>
-                    ))}
+                    {summary.items.map((item) => {
+                      const isEditing = editingRowId === item.product_id;
+                      const isSavingRow = savingRowId === item.product_id;
+                      return (
+                        <tr key={item.id || item.product_id}>
+                          <td className="product-name">{getLocalizedName(item, lang)}</td>
+                          <td>
+                            {isEditing ? (
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.1"
+                                className="table-inline-input"
+                                aria-label={t("overview.colBought")}
+                                value={rowDraft.purchased_qty}
+                                onChange={(e) => setRowDraft({ ...rowDraft, purchased_qty: e.target.value })}
+                              />
+                            ) : (
+                              item.purchased_qty
+                            )}
+                          </td>
+                          <td>
+                            {isEditing ? (
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                className="table-inline-input"
+                                aria-label={t("overview.costPerUnit")}
+                                value={rowDraft.unit_cost}
+                                onChange={(e) => setRowDraft({ ...rowDraft, unit_cost: e.target.value })}
+                              />
+                            ) : (
+                              formatINR(item.cost_total)
+                            )}
+                          </td>
+                          <td>
+                            {isEditing ? (
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.1"
+                                className="table-inline-input"
+                                aria-label={t("overview.colSold")}
+                                value={rowDraft.sold_qty}
+                                onChange={(e) => setRowDraft({ ...rowDraft, sold_qty: e.target.value })}
+                              />
+                            ) : (
+                              item.sold_qty
+                            )}
+                          </td>
+                          <td>
+                            {isEditing ? (
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                className="table-inline-input"
+                                aria-label={t("overview.sellingPrice")}
+                                value={rowDraft.unit_price}
+                                onChange={(e) => setRowDraft({ ...rowDraft, unit_price: e.target.value })}
+                              />
+                            ) : (
+                              formatINR(item.revenue_total)
+                            )}
+                          </td>
+                          <td>{item.unsold_qty}</td>
+                          <td>{formatINR(item.profit)}</td>
+                          <td>
+                            {isEditing ? (
+                              <div className="order-actions">
+                                <button
+                                  type="button"
+                                  className="primary chat-speak-btn"
+                                  disabled={isSavingRow}
+                                  onClick={() => saveSummaryRow(item)}
+                                >
+                                  {isSavingRow && (
+                                    <span className="loading-spinner inline-spinner" aria-hidden="true" />
+                                  )}
+                                  {isSavingRow ? t("overview.saving") : t("common.save")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost chat-speak-btn"
+                                  disabled={isSavingRow}
+                                  onClick={() => setEditingRowId(null)}
+                                >
+                                  {t("common.cancel")}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="ghost chat-speak-btn"
+                                onClick={() => startEditSummaryRow(item)}
+                              >
+                                {t("common.edit")}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -304,6 +452,7 @@ export default function VendorOverview({
             onClick={handleCopyPrevious}
             disabled={copyingPrev || loading}
           >
+            {copyingPrev && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
             {copyingPrev ? t("overview.copying") : t("overview.copyYesterday")}
           </button>
         </div>
@@ -329,7 +478,7 @@ export default function VendorOverview({
               <select
                 id="stock-product"
                 value={form.product_id}
-                onChange={(event) => setForm({ ...form, product_id: event.target.value })}
+                onChange={(event) => handleSelectStockProduct(event.target.value)}
                 required
               >
                 <option value="" disabled>{t("overview.selectProduct")}</option>
@@ -396,6 +545,7 @@ export default function VendorOverview({
             </div>
           </div>
           <button className="primary" type="submit" disabled={savingStock || loading || products.length === 0}>
+            {savingStock && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
             {savingStock ? t("overview.savingEntry") : t("overview.saveStock")}
           </button>
         </form>

@@ -2,13 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, formatINR } from "../api.js";
 import AppHeader from "../components/AppHeader.jsx";
+import OrderPointMap from "../components/OrderPointMap.jsx";
 import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import { speakText } from "../utils/voice.js";
-
-const DELIVERY_STEPS = ["placed", "accepted", "packing", "out_for_delivery", "delivered"];
-const PICKUP_STEPS = ["placed", "accepted", "packing", "ready_for_pickup", "delivered"];
 
 export default function TrackOrderPage() {
   const { trackingCode } = useParams();
@@ -16,10 +14,12 @@ export default function TrackOrderPage() {
   const { lang, t } = useLanguage();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (manual = false) => {
     if (!trackingCode) return;
+    if (manual) setRefreshing(true);
     try {
       const payload = await api.trackOrderPublic(trackingCode);
       setData(payload);
@@ -28,26 +28,31 @@ export default function TrackOrderPage() {
       setError(loadErr.message);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [trackingCode]);
 
   useEffect(() => {
-    load();
+    load(false);
     const timer = setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
-        load();
+        load(false);
       }
     }, 15000);
     return () => clearInterval(timer);
   }, [load]);
 
-  const steps = data?.mode === "delivery" ? DELIVERY_STEPS : PICKUP_STEPS;
   const stage = data?.delivery_stage || "placed";
-  const currentIdx = steps.indexOf(stage);
-  const shareUrl =
-    typeof window !== "undefined" ? `${window.location.origin}/track/${trackingCode}` : `/track/${trackingCode}`;
+  const displayOrderNum = data?.vendor_order_number ?? data?.order_id;
+  const originUrl =
+    typeof window !== "undefined" &&
+    !window.location.origin.includes("localhost") &&
+    !window.location.origin.startsWith("capacitor")
+      ? `${window.location.origin}/track/${trackingCode}`
+      : "";
+  const shareUrl = originUrl || data?.tracking_url || `/track/${trackingCode}`;
   const shareText = data
-    ? `*${data.vendor?.name || t("app.title")}*\nOrder #${data.order_id} (${t(`tracking.stage.${stage}`)})\nTotal: ${formatINR(data.total_amount)}\nTrack live: ${shareUrl}`
+    ? `*${data.vendor?.name || t("app.title")}*\nOrder #${displayOrderNum} (${t(`tracking.stage.${stage}`)})\nTotal: ${formatINR(data.total_amount)}\nTrack live: ${shareUrl}`
     : shareUrl;
 
   return (
@@ -60,7 +65,8 @@ export default function TrackOrderPage() {
             <h2>{t("tracking.title", { code: (trackingCode || "").toUpperCase() })}</h2>
           </div>
           <div className="button-row">
-            <button type="button" className="ghost" onClick={load}>
+            <button type="button" className="ghost" disabled={refreshing} onClick={() => load(true)}>
+              {refreshing && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
               {t("common.refresh")}
             </button>
             <Link className="ghost" style={{ textDecoration: "none" }} to="/">
@@ -83,7 +89,7 @@ export default function TrackOrderPage() {
                 <div>
                   <h3>{data.vendor?.name || t("app.title")}</h3>
                   <div className="small-note">
-                    {t("orders.orderNumber", { id: data.order_id })} · {data.mode} · {formatINR(data.total_amount)}
+                    {t("orders.orderNumber", { id: displayOrderNum })} · {data.mode} · {formatINR(data.total_amount)}
                   </div>
                 </div>
                 <span className={`status-pill ${data.status === "cancelled" ? "cancelled" : "confirmed"}`}>
@@ -91,19 +97,7 @@ export default function TrackOrderPage() {
                 </span>
               </div>
 
-              {data.status !== "cancelled" && (
-                <div className="tracking-stepper" aria-label={t("tracking.progressLabel")}>
-                  {steps.map((stepKey, idx) => {
-                    const done = currentIdx >= idx;
-                    return (
-                      <div key={stepKey} className={`tracking-step${done ? " done" : ""}`}>
-                        <span className="tracking-dot" aria-hidden="true">{done ? "✓" : idx + 1}</span>
-                        <span>{t(`tracking.stage.${stepKey}`)}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <OrderPointMap mode={data.mode} stage={stage} status={data.status} />
 
               {data.tracking_note && (
                 <div className="status-message info" style={{ marginTop: "12px" }}>

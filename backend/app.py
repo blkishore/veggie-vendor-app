@@ -9,10 +9,11 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
-from flask import Flask, Response, g, jsonify, request, send_from_directory, stream_with_context
+from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory, stream_with_context
 from flask_cors import CORS
 from flasgger import Swagger
 from functools import wraps
+from markupsafe import escape
 from sqlalchemy.pool import NullPool
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
@@ -476,9 +477,26 @@ def _ensure_order_tracking_code(order: Order) -> str:
     return order.tracking_code
 
 
+def _vendor_order_number(order: Order) -> int:
+    """Compute the sequential 1-based order number scoped to this order's vendor."""
+    return (
+        Order.query.filter(
+            Order.vendor_id == order.vendor_id,
+            Order.id <= order.id,
+        ).count()
+        or 1
+    )
+
+
 def _order_tracking_url(order: Order) -> str | None:
     code = _ensure_order_tracking_code(order)
-    host_url = request.host_url if request else None
+    host_url = None
+    if request:
+        origin = (request.headers.get("Origin") or "").strip().rstrip("/")
+        if (origin.startswith("https://") or origin.startswith("http://")) and "localhost" not in origin and "127.0.0.1" not in origin:
+            host_url = origin
+        else:
+            host_url = request.host_url
     return build_public_url(f"/track/{code}", host_url=host_url)
 
 
@@ -555,12 +573,13 @@ def _serialize_order_with_tracking(order: Order, viewer_role: str = "customer") 
     payload = order.to_dict()
     vendor = db.session.get(Vendor, order.vendor_id)
     vendor_name = vendor.name if vendor else None
+    v_order_num = _vendor_order_number(order)
     track_url = _order_tracking_url(order)
     items_summary = format_order_items_summary(order.items)
     stage_label = (order.delivery_stage or order.status or "placed").replace("_", " ").title()
     wa_text = format_branded_alert_text(
         brand_name=get_brand_name(vendor_name),
-        title=f"Order #{order.id} · {stage_label}",
+        title=f"Order #{v_order_num} · {stage_label}",
         body=f"{items_summary} · Total ₹{float(order.total_amount or 0):.2f}"
         + (f" ({order.tracking_note})" if order.tracking_note else ""),
         tracking_url=track_url,
@@ -568,6 +587,7 @@ def _serialize_order_with_tracking(order: Order, viewer_role: str = "customer") 
     target_phone = (
         order.buyer.phone if viewer_role == "vendor" and order.buyer else (vendor.phone if vendor else None)
     )
+    payload["vendor_order_number"] = v_order_num
     payload["vendor_name"] = vendor_name
     payload["full_tracking_url"] = track_url
     payload["whatsapp_share_url"] = build_whatsapp_share_url(target_phone, wa_text)
@@ -1028,7 +1048,7 @@ def list_products():
               name_hi: {type: string}
               unit: {type: string}
     """
-    products = Product.query.all()
+    products = Product.query.order_by(Product.name.asc(), Product.id.asc()).all()
     return jsonify([p.to_dict() for p in products])
 
 
@@ -1969,10 +1989,11 @@ def vendor_chat_catalog(vendor_id):
             "engine": engine,
         })
 
+    vendor_obj = db.session.get(Vendor, vendor_id)
     try:
-        stock_date = parse_date(data.get("date")) if data.get("date") else date.today()
+        stock_date = parse_date(data.get("date")) if data.get("date") else vendor_local_date(vendor_obj)
     except ValueError:
-        stock_date = date.today()
+        stock_date = vendor_local_date(vendor_obj)
 
     saved_listings = []
     for it in parsed_items:
@@ -2060,6 +2081,7 @@ def vendor_chat_catalog(vendor_id):
     return jsonify({
         "reply": f"Updated {len(saved_listings)} product(s): {', '.join(summary_parts)}." if saved_listings else "Updated 0 product(s).",
         "items": saved_listings,
+        "products": [p.to_dict() for p in Product.query.order_by(Product.name.asc(), Product.id.asc()).all()],
         "applied_count": len(saved_listings),
         "stock_date": stock_date.isoformat(),
         "engine": engine,
@@ -2909,8 +2931,10 @@ def track_order_public(tracking_code):
     else:
         events_data = [e.to_dict() for e in events]
 
+    vendor_order_num = _vendor_order_number(order)
     return jsonify({
         "order_id": order.id,
+        "vendor_order_number": vendor_order_num,
         "tracking_code": order.tracking_code,
         "tracking_url": _order_tracking_url(order),
         "mode": order.mode,
@@ -2931,6 +2955,103 @@ def track_order_public(tracking_code):
         } if vendor else None,
         "events": events_data,
     })
+
+
+@app.get("/track/<string:tracking_code>")
+def track_order_web_page(tracking_code):
+    """Browser-friendly live web tracking page when shared links point directly to this server."""
+    clean_code = (tracking_code or "").strip().upper()
+    public_base = os.environ.get("PUBLIC_APP_URL", "").strip().rstrip("/")
+    req_host = (request.host_url or "").strip().rstrip("/")
+    if public_base and public_base != req_host and "localhost" not in public_base:
+        return redirect(f"{public_base}/track/{clean_code}", code=302)
+
+    order = Order.query.filter(Order.tracking_code == clean_code).first() if clean_code else None
+    if order is None:
+        return (
+            "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Order Not Found · Veggie Vendor</title></head>"
+            "<body style='font-family:system-ui,sans-serif;background:#f5f7f3;padding:24px;text-align:center;color:#173c2c;'>"
+            "<h2>Tracking code not found</h2><p>Please check your WhatsApp order link or ask the vendor for an update.</p></body></html>",
+            404,
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+
+    vendor = db.session.get(Vendor, order.vendor_id)
+    v_num = _vendor_order_number(order)
+    stage = order.delivery_stage or ("delivered" if order.status == "fulfilled" else order.status or "placed")
+    steps = (
+        [("placed", "Placed"), ("accepted", "Accepted"), ("packing", "Packing"), ("out_for_delivery", "On the way"), ("delivered", "Delivered")]
+        if order.mode == "delivery"
+        else [("placed", "Placed"), ("accepted", "Accepted"), ("packing", "Packing"), ("ready_for_pickup", "Ready Pickup"), ("delivered", "Delivered")]
+    )
+    step_keys = [s[0] for s in steps]
+    curr_idx = step_keys.index(stage) if stage in step_keys else 0
+    progress_pct = int(round((curr_idx / max(len(steps) - 1, 1)) * 100))
+
+    nodes_html = "".join(
+        f"<div style='flex:1;text-align:center;position:relative;z-index:2;'>"
+        f"<div style='width:24px;height:24px;margin:0 auto 6px;border-radius:50%;display:grid;place-items:center;"
+        f"font-size:12px;font-weight:700;background:{'#173c2c' if curr_idx >= i else '#fff'};"
+        f"color:{'#fff' if curr_idx >= i else '#64736a'};border:2px solid {'#173c2c' if curr_idx >= i else '#cbd8cd'};'>"
+        f"{'✓' if curr_idx >= i else i + 1}</div>"
+        f"<div style='font-size:11px;font-weight:{'700' if curr_idx >= i else '500'};color:{'#173c2c' if curr_idx >= i else '#64736a'};'>{escape(lbl)}</div>"
+        f"</div>"
+        for i, (_k, lbl) in enumerate(steps)
+    )
+    items_html = "".join(
+        f"<li style='display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed #e1e8e1;'>"
+        f"<span><strong>{escape(it.product.name if it.product else 'Item')}</strong> ({it.quantity} {escape(it.product.unit if it.product else '')})</span>"
+        f"<strong>₹{float(it.quantity) * float(it.unit_price):.2f}</strong></li>"
+        for it in order.items
+    )
+    upi_html = ""
+    if order.status != "cancelled" and vendor and vendor.upi_id:
+        upi_href = (
+            f"upi://pay?pa={escape(vendor.upi_id)}&pn={escape(vendor.name or 'Vendor')}"
+            f"&am={float(order.total_amount or 0):.2f}&cu=INR&tn=Order%20%23{v_num}"
+        )
+        upi_html = (
+            f"<div style='margin-top:14px;'><a href='{upi_href}' "
+            f"style='display:inline-block;padding:10px 18px;border-radius:10px;background:#173c2c;color:#fff;text-decoration:none;font-weight:700;'>"
+            f"Pay ₹{float(order.total_amount or 0):.2f} via UPI</a></div>"
+        )
+    note_html = (
+        f"<div style='margin-top:12px;padding:10px 12px;border-radius:10px;background:#eef7f0;color:#173c2c;font-size:13px;'>{escape(order.tracking_note)}</div>"
+        if order.tracking_note
+        else ""
+    )
+
+    html_doc = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="refresh" content="15" />
+  <title>Order #{v_num} Status · {escape(vendor.name if vendor else 'Veggie Vendor')}</title>
+</head>
+<body style="margin:0;font-family:system-ui,-apple-system,sans-serif;background:#f5f7f3;color:#1d2b24;padding:16px;">
+  <div style="max-width:620px;margin:0 auto;background:#fff;border:1px solid #e1e8e1;border-radius:18px;padding:20px;box-shadow:0 12px 30px rgba(23,60,44,.06);">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+      <div>
+        <div style="font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#2d6a48;">Live Order Status</div>
+        <h2 style="margin:4px 0 2px;color:#173c2c;">{escape(vendor.name if vendor else 'Veggie Vendor')}</h2>
+        <div style="font-size:13px;color:#64736a;">Order #{v_num} · {escape(order.mode)} · Total ₹{float(order.total_amount or 0):.2f}</div>
+      </div>
+      <span style="padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700;background:{'#fff0ed' if order.status == 'cancelled' else '#e9f4ec'};color:{'#a33b2c' if order.status == 'cancelled' else '#173c2c'};">
+        {escape(stage.replace('_', ' ').title())}
+      </span>
+    </div>
+    {"" if order.status == "cancelled" else f"<div style='position:relative;display:flex;align-items:flex-start;margin:20px 0 12px;'><div style='position:absolute;top:12px;left:10%;right:10%;height:3px;background:#dfe7e1;z-index:1;border-radius:999px;'><div style='height:100%;width:{progress_pct}%;background:#173c2c;border-radius:999px;'></div></div>{nodes_html}</div>"}
+    {note_html}
+    {upi_html}
+    <h4 style="margin:18px 0 6px;color:#173c2c;">Items Ordered</h4>
+    <ul style="list-style:none;margin:0;padding:0;font-size:14px;">{items_html}</ul>
+    <div style="margin-top:14px;font-size:11.5px;color:#64736a;">Tracking Code: <strong>{escape(order.tracking_code)}</strong> · Auto-refreshes every 15s</div>
+  </div>
+</body>
+</html>"""
+    return Response(html_doc, status=200, mimetype="text/html")
 
 
 @app.get("/api/vendors/<int:vendor_id>/procurement-list")

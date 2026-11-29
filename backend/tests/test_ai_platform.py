@@ -308,3 +308,53 @@ def test_support_feedback_for_vendor_and_customer(client, seeded):
     assert v_list[0]["id"] == v_ticket["id"]
     assert len(c_list) == 1
     assert c_list[0]["id"] == c_ticket["id"]
+
+
+def test_per_vendor_order_number_and_web_tracking_page(app, client, seeded):
+    from werkzeug.security import generate_password_hash
+    from models import User, Vendor, VendorProduct
+
+    buyer_headers = _login(client, "9000000001", "buyerpass")
+    with app.app_context():
+        # Create Vendor 1 catalog item and 2 orders so next vendor starts higher in global Order.id
+        db.session.add(VendorProduct(vendor_id=seeded["vendor_id"], product_id=seeded["product_id"], price=30.0, stock=20.0, available=True))
+        v2_user = User(name="Stall Two", phone="9000000099", password_hash=generate_password_hash("vendorpass"), role="vendor")
+        db.session.add(v2_user)
+        db.session.flush()
+        v2 = Vendor(user_id=v2_user.id, name="Stall Two", phone="9000000099")
+        db.session.add(v2)
+        db.session.flush()
+        db.session.add(VendorProduct(vendor_id=v2.id, product_id=seeded["product_id"], price=35.0, stock=15.0, available=True))
+        db.session.commit()
+        v2_id = v2.id
+
+    # Place 2 orders with Vendor 1
+    for _ in range(2):
+        r = client.post("/api/orders", headers=buyer_headers, json={
+            "buyer_id": seeded["buyer_id"], "vendor_id": seeded["vendor_id"],
+            "mode": "pickup", "items": [{"product_id": seeded["product_id"], "quantity": 1}],
+        })
+        assert r.status_code == 201
+
+    # Place 1st order with Vendor 2 -> global id is >= 3, but vendor_order_number MUST be 1
+    r_v2 = client.post("/api/orders", headers=buyer_headers, json={
+        "buyer_id": seeded["buyer_id"], "vendor_id": v2_id,
+        "mode": "delivery", "items": [{"product_id": seeded["product_id"], "quantity": 2}],
+    })
+    assert r_v2.status_code == 201
+    o2 = r_v2.get_json()
+    from urllib.parse import unquote
+
+    assert o2["id"] >= 3
+    assert o2["vendor_order_number"] == 1
+    assert "Order #1" in unquote(o2["whatsapp_share_url"])
+
+    # Web route /track/<code> renders valid HTML status page for WhatsApp clickers
+    web_resp = client.get(f"/track/{o2['tracking_code']}")
+    assert web_resp.status_code == 200
+    assert b"Order #1" in web_resp.data
+    assert b"Stall Two" in web_resp.data
+
+    # JSON /api/track/<code> also includes vendor_order_number == 1
+    api_track = client.get(f"/api/track/{o2['tracking_code']}").get_json()
+    assert api_track["vendor_order_number"] == 1

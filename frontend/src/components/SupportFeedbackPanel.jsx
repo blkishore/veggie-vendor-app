@@ -172,6 +172,7 @@ export default function SupportFeedbackPanel({ pageContext = "" }) {
 
           <div className="button-row" style={{ marginTop: "12px" }}>
             <button className="primary" type="submit" disabled={submitting || !message.trim()}>
+              {submitting && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
               {submitting ? t("support.sending") : t("support.submitBtn")}
             </button>
           </div>

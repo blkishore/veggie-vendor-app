@@ -115,4 +115,8 @@ test("push notification helpers and vision translations work safely in Node", ()
   assert.equal(translate("ta", "nav.support"), "உதவி & கருத்துகள்");
   assert.equal(translate("hi", "nav.support"), "सहायता व सुझाव");
   assert.equal(translate("en", "orders.viewItems"), "View items");
+  assert.equal(translate("en", "orders.tabNew"), "New orders");
+  assert.equal(translate("en", "orders.tabPending"), "Pending / Active");
+  assert.equal(translate("ta", "overview.colActions"), "செயல்கள்");
+  assert.equal(translate("hi", "orders.tabCompleted"), "पूर्ण");
 });

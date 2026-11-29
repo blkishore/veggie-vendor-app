@@ -246,6 +246,7 @@ export default function VendorCatalogChatCard({
               disabled={chatApplying}
               onClick={handleApplyChatItems}
             >
+              {chatApplying && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
               {chatApplying
                 ? t("chat.addingAll")
                 : pendingChatItems.some((it) => it.action === "pause" || it.action === "resume")
@@ -279,6 +280,7 @@ export default function VendorCatalogChatCard({
           onChange={(event) => setChatInput(event.target.value)}
         />
         <button className="primary" type="submit" disabled={chatParsing || chatTranscribing || !chatInput.trim()}>
+          {chatParsing && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
           {chatParsing
             ? t("chat.sending")
             : autoApply

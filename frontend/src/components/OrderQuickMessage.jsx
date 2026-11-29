@@ -61,6 +61,7 @@ export default function OrderQuickMessage({ orderId, placeholder, onSent }) {
             required
           />
           <button type="submit" className="primary btn-compact" disabled={sending || !text.trim()}>
+            {sending && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
             {sending ? t("messages.sending") : t("messages.sendBtn")}
           </button>
         </form>

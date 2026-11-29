@@ -247,7 +247,8 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
 
       <VendorCatalogChatCard
         vendorId={vendorId}
-        onApplied={async () => {
+        onApplied={async (res) => {
+          if (Array.isArray(res?.products)) setProducts(res.products);
           await load();
           if (onCatalogUpdated) await onCatalogUpdated();
         }}
@@ -575,6 +576,7 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
           </label>
           <div className="button-row" style={{ marginTop: "14px" }}>
             <button className="primary" type="submit" disabled={saving || loading}>
+              {saving && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
               {saving ? t("products.savingListing") : t("products.saveListing")}
             </button>
             {(form.product_id || selectedFile || form.image_url) && (
@@ -678,6 +680,9 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                           disabled={togglingId === item.id}
                           onClick={() => toggleAvailability(item)}
                         >
+                          {togglingId === item.id && (
+                            <span className="loading-spinner inline-spinner" aria-hidden="true" />
+                          )}
                           {item.available ? t("products.pause") : t("products.resume")}
                         </button>
                       </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, formatINR, todayISO } from "../api.js";
+import OrderPointMap from "../components/OrderPointMap.jsx";
 import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
 import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.jsx";
 import SupportFeedbackPanel from "../components/SupportFeedbackPanel.jsx";
@@ -214,7 +215,8 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
         })),
       });
       setConfirmation({
-        id: order.id,
+        id: order.vendor_order_number ?? order.id,
+        dbOrderId: order.id,
         itemCount: orderItems.length,
         totalAmount: order.total_amount,
         vendorName: currentVendor?.name || "vendor",
@@ -781,6 +783,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                   onClick={handleSend}
                   disabled={sending || loadingVendors || loadingCatalog || orderItems.length === 0}
                 >
+                  {sending && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
                   {sending ? t("customer.placingOrder") : t("customer.placeOrder", { mode: modeLabel })}
                 </button>
                 <p className="small-note">{t("customer.noPaymentCollected")}</p>
@@ -849,7 +852,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                         >
                           <div className="recent-order-toggle-main">
                             <div className="order-title">
-                              {t("orders.orderNumber", { id: order.id })} · {order.mode}
+                              {t("orders.orderNumber", { id: order.vendor_order_number ?? order.id })} · {order.mode}
                             </div>
                             <div className="order-meta">
                               {itemCount === 1
@@ -866,6 +869,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
 
                         {isExpanded && (
                           <div className="recent-order-items-box">
+                            <OrderPointMap mode={order.mode} stage={order.delivery_stage} status={status} />
                             <div className="recent-order-items-header">
                               <strong>{t("orders.orderedItems")}</strong>
                               {order.vendor_name && (
@@ -942,6 +946,9 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                             disabled={cancellingId === order.id}
                             onClick={() => handleCancelOrder(order.id)}
                           >
+                            {cancellingId === order.id && (
+                              <span className="loading-spinner inline-spinner" aria-hidden="true" />
+                            )}
                             {t("common.cancel")}
                           </button>
                         )}
