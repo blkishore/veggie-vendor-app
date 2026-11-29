@@ -33,6 +33,8 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Accept Android SDK licenses and ensure SDK 36
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -57,7 +59,15 @@ jobs:
         working-directory: frontend/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          for attempt in 1 2 3; do
+            if ./gradlew assembleDebug --no-daemon --max-workers=2; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
           cp app/build/outputs/apk/debug/app-debug.apk veggie-vendor.apk
 
       - name: Upload APK artifact
