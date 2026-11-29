@@ -180,7 +180,7 @@ def test_register_login_and_auth_me(client, seeded):
             "name": "Meena",
             "store_name": "Meena Fresh Stall",
             "phone": "9888888881",
-            "password": "secret",
+            "password": "secret123",
             "role": "vendor",
         },
     )
@@ -194,7 +194,7 @@ def test_register_login_and_auth_me(client, seeded):
         json={
             "name": "Meena",
             "phone": "9888888881",
-            "password": "secret",
+            "password": "secret123",
             "role": "vendor",
         },
     )
@@ -228,7 +228,7 @@ def test_cross_vendor_isolation_and_bad_dates(client, seeded):
         json={
             "name": "Other Vendor",
             "phone": "9777777777",
-            "password": "secret",
+            "password": "secret123",
             "role": "vendor",
         },
     )

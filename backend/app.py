@@ -535,6 +535,22 @@ def _apply_order_fulfillment(order: Order, payment_mode: str | None = None) -> N
         )
 
 
+def _restore_cancelled_order_stock(order: Order) -> None:
+    """Restore reservation stock when an order is cancelled before fulfillment."""
+    for item in order.items:
+        vendor_product = (
+            VendorProduct.query.filter_by(
+                vendor_id=order.vendor_id,
+                product_id=item.product_id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if vendor_product is not None:
+            current_stock = float(vendor_product.stock or 0)
+            vendor_product.stock = round(current_stock + float(item.quantity), 2)
+
+
 def _serialize_order_with_tracking(order: Order, viewer_role: str = "customer") -> dict:
     payload = order.to_dict()
     vendor = db.session.get(Vendor, order.vendor_id)
@@ -652,6 +668,8 @@ def register_user():
     role = data.get("role")
     if not name or not phone or not password:
         return jsonify({"error": "name, phone, password and role are required"}), 400
+    if len(password) < 8:
+        return jsonify({"error": "password must be at least 8 characters"}), 400
 
     if role not in {"vendor", "customer"}:
         return jsonify({"error": "role must be vendor or customer"}), 400
@@ -2448,8 +2466,11 @@ def create_order():
             qty = parse_positive_number(it.get("quantity"), "quantity")
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        vp = VendorProduct.query.filter_by(
-            vendor_id=vendor_id, product_id=pid).first()
+        vp = (
+            VendorProduct.query.filter_by(vendor_id=vendor_id, product_id=pid)
+            .with_for_update()
+            .first()
+        )
         if not vp or not vp.available:
             return jsonify({"error": "product_unavailable", "product_id": pid}), 400
         if vp.stock is not None and vp.stock > 0:
@@ -2596,7 +2617,7 @@ def update_order_status(order_id):
     allowed_statuses = {"pending", "accepted", "fulfilled", "cancelled"}
     if new_status not in allowed_statuses:
         return jsonify({"error": "invalid_status", "message": "status is not allowed"}), 400
-    order = db.session.get(Order, order_id)
+    order = db.session.query(Order).filter_by(id=order_id).with_for_update().first()
     if order is None:
         return jsonify({"error": "order_not_found"}), 404
     user = g.current_user if hasattr(g, "current_user") else None
@@ -2620,6 +2641,7 @@ def update_order_status(order_id):
             _record_order_event(order.id, "accepted", f"Order #{order.id} accepted", "Vendor confirmed your order.", actor_role="vendor")
         elif new_status == "cancelled":
             order.delivery_stage = "cancelled"
+            _restore_cancelled_order_stock(order)
             _record_order_event(order.id, "cancelled", f"Order #{order.id} cancelled", "Cancelled by vendor.", actor_role="vendor")
         elif new_status == "fulfilled" and not was_fulfilled:
             order.delivery_stage = "delivered"
@@ -2643,6 +2665,7 @@ def update_order_status(order_id):
         order.status = "cancelled"
         order.delivery_stage = "cancelled"
         order.tracking_updated_at = datetime.now(timezone.utc)
+        _restore_cancelled_order_stock(order)
         _ensure_order_tracking_code(order)
         _record_order_event(order.id, "cancelled", f"Order #{order.id} cancelled", "Cancelled by customer.", actor_role="customer")
     else:

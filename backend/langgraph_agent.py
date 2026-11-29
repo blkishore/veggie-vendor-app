@@ -4,6 +4,7 @@ checkpoint persistence, and human-in-the-loop interrupt()/resume."""
 from datetime import date, timedelta
 import sqlite3
 import time
+import os
 from typing import Any, Literal
 import uuid
 
@@ -369,11 +370,20 @@ def _node_synthesize(state: CopilotState) -> dict[str, Any]:
 def _build_checkpointer(sqlite_path: str | None = None):
     if sqlite_path:
         conn = sqlite3.connect(sqlite_path, check_same_thread=False)
-        return SqliteSaver(conn)
+        checkpointer = SqliteSaver(conn)
+        checkpointer.setup()
+        return checkpointer
     return MemorySaver()
 
 
-_DEFAULT_CHECKPOINTER = MemorySaver()
+_DEFAULT_CHECKPOINTER = _build_checkpointer(
+    os.environ.get("COPILOT_CHECKPOINT_DB")
+    or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "instance",
+        "copilot_checkpoints.sqlite",
+    )
+)
 
 
 def compile_copilot_graph(checkpointer=None):

@@ -1,7 +1,7 @@
 """Model Context Protocol (MCP) server exposing Veggie Vendor live tools over Streamable HTTP."""
 from datetime import date, timedelta
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.fastmcp import FastMCP
 
 from anomaly_detector import detect_vendor_anomalies
 from demand_prediction import build_procurement_list
@@ -10,8 +10,12 @@ from product_matcher import ProductMatcher
 from text_to_sql import run_three_tier_text_to_sql
 
 
-def create_mcp_server(flask_app) -> MCPServer:
-    mcp = MCPServer("veggie-vendor-mcp")
+def create_mcp_server(flask_app) -> FastMCP:
+    mcp = FastMCP(
+        "veggie-vendor-mcp",
+        streamable_http_path="/",
+        stateless_http=True,
+    )
 
     @mcp.tool()
     def get_profit_summary(vendor_id: int, stock_date: str | None = None) -> dict:

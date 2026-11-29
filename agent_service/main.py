@@ -30,7 +30,7 @@ from models import Vendor, db  # noqa: E402
 from turso_dbapi import is_turso_url, normalize_turso_http_url  # noqa: E402
 
 mcp_server = create_mcp_server(flask_app)
-mcp_http_app = mcp_server.streamable_http_app(streamable_http_path="/", stateless_http=True)
+mcp_http_app = mcp_server.streamable_http_app()
 
 
 def _async_db_url() -> str | None:
