@@ -115,6 +115,62 @@ def _migration_010_support_feedback():
     db.create_all()
 
 
+def _migration_011_user_phone_role_unique():
+    """Replace global users.phone uniqueness with composite (phone, role) uniqueness."""
+    inspector = inspect(db.engine)
+    if "users" not in inspector.get_table_names():
+        return
+
+    dialect = db.engine.dialect.name
+    if dialect == "postgresql":
+        with db.engine.begin() as conn:
+            for uc in inspector.get_unique_constraints("users"):
+                if uc.get("column_names") == ["phone"] and uc.get("name"):
+                    conn.execute(text(f'ALTER TABLE users DROP CONSTRAINT IF EXISTS "{uc["name"]}"'))
+            for idx in inspector.get_indexes("users"):
+                if idx.get("unique") and idx.get("column_names") == ["phone"] and idx.get("name"):
+                    conn.execute(text(f'DROP INDEX IF EXISTS "{idx["name"]}"'))
+            conn.execute(text("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_phone_key"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone_role ON users (phone, role)"))
+        return
+
+    # SQLite: rebuild table only if legacy single-column UNIQUE(phone) index still exists
+    has_legacy_phone_unique = any(
+        idx.get("unique") and idx.get("column_names") == ["phone"]
+        for idx in inspector.get_indexes("users")
+    )
+    if not has_legacy_phone_unique:
+        with db.engine.begin() as conn:
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone_role ON users (phone, role)"))
+        return
+
+    with db.engine.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys=OFF"))
+        conn.execute(
+            text(
+                "CREATE TABLE users_new ("
+                "id INTEGER NOT NULL PRIMARY KEY, "
+                "name VARCHAR(120) NOT NULL, "
+                "phone VARCHAR(20) NOT NULL, "
+                "password_hash VARCHAR(255) NOT NULL, "
+                "role VARCHAR(20) NOT NULL, "
+                "created_at DATETIME, "
+                "CONSTRAINT uq_users_phone_role UNIQUE (phone, role)"
+                ")"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO users_new (id, name, phone, password_hash, role, created_at) "
+                "SELECT id, name, phone, password_hash, role, created_at FROM users"
+            )
+        )
+        conn.execute(text("DROP TABLE users"))
+        conn.execute(text("ALTER TABLE users_new RENAME TO users"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_phone ON users (phone)"))
+        conn.execute(text("PRAGMA foreign_keys=ON"))
+
+
 MIGRATIONS = [
     ("001_vendor_upi_id", _migration_001_vendor_upi_id),
     ("002_create_missing_tables", _migration_002_create_missing_tables),
@@ -126,6 +182,7 @@ MIGRATIONS = [
     ("008_order_tracking", _migration_008_order_tracking),
     ("009_password_reset_codes", _migration_009_password_reset_codes),
     ("010_support_feedback", _migration_010_support_feedback),
+    ("011_user_phone_role_unique", _migration_011_user_phone_role_unique),
 ]
 
 

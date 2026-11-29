@@ -15,6 +15,7 @@ export default function AuthPage({ onLogin }) {
   });
   const [resetForm, setResetForm] = useState({
     phone: "",
+    role: "",
     step: "request", // request | confirm
     otpDelivered: false,
     otp: "",
@@ -22,12 +23,13 @@ export default function AuthPage({ onLogin }) {
     newPassword: "",
     confirmPassword: "",
   });
+  const [roleChoices, setRoleChoices] = useState(null);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function submit(event) {
-    event.preventDefault();
+  async function submit(event, explicitRole = null) {
+    event?.preventDefault();
     if (submitting) return;
     setError(null);
     setNotice(null);
@@ -44,32 +46,44 @@ export default function AuthPage({ onLogin }) {
       };
 
       const payload = mode === "login"
-        ? await api.login({ phone: form.phone.trim(), password: form.password })
+        ? await api.login({
+          phone: form.phone.trim(),
+          password: form.password,
+          ...(explicitRole ? { role: explicitRole } : {}),
+        })
         : await api.register(body);
 
+      setRoleChoices(null);
       api.setAuthToken(payload.token);
       onLogin(payload);
     } catch (err) {
-      setError(err.message || t("auth.signInError"));
+      if (err?.code === "choose_role") {
+        setRoleChoices(["vendor", "customer"]);
+      } else {
+        setError(err.message || t("auth.signInError"));
+      }
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function submitReset(event) {
-    event.preventDefault();
+  async function submitReset(event, explicitRole = null) {
+    event?.preventDefault();
     if (submitting) return;
     setError(null);
     setNotice(null);
 
     if (resetForm.step === "request") {
       const phone = resetForm.phone.trim();
+      const targetRole = explicitRole || resetForm.role || null;
       if (!phone) return;
       setSubmitting(true);
       try {
-        const res = await api.requestPasswordReset(phone);
+        const res = await api.requestPasswordReset(phone, targetRole);
+        setRoleChoices(null);
         setResetForm((prev) => ({
           ...prev,
+          role: targetRole || "",
           step: "confirm",
           otpDelivered: Boolean(res?.otp_delivered),
           otp: "",
@@ -79,7 +93,11 @@ export default function AuthPage({ onLogin }) {
         }));
         setNotice(res?.otp_delivered ? t("auth.resetOtpHint") : t("auth.resetNameHint"));
       } catch (err) {
-        setError(err.message);
+        if (err?.code === "choose_role") {
+          setRoleChoices(["vendor", "customer"]);
+        } else {
+          setError(err.message);
+        }
       } finally {
         setSubmitting(false);
       }
@@ -99,6 +117,7 @@ export default function AuthPage({ onLogin }) {
     try {
       await api.confirmPasswordReset({
         phone: resetForm.phone.trim(),
+        ...(resetForm.role ? { role: resetForm.role } : {}),
         new_password: resetForm.newPassword,
         ...(resetForm.otp.trim() ? { otp: resetForm.otp.trim() } : {}),
         ...(resetForm.accountName.trim() ? { account_name: resetForm.accountName.trim() } : {}),
@@ -106,6 +125,7 @@ export default function AuthPage({ onLogin }) {
       setForm((prev) => ({ ...prev, phone: resetForm.phone.trim(), password: "" }));
       setResetForm({
         phone: "",
+        role: "",
         step: "request",
         otpDelivered: false,
         otp: "",
@@ -113,6 +133,7 @@ export default function AuthPage({ onLogin }) {
         newPassword: "",
         confirmPassword: "",
       });
+      setRoleChoices(null);
       setMode("login");
       setNotice(t("auth.resetSuccess"));
     } catch (err) {
@@ -125,9 +146,11 @@ export default function AuthPage({ onLogin }) {
   function changeMode(nextMode) {
     setError(null);
     setNotice(null);
+    setRoleChoices(null);
     if (nextMode === "reset") {
       setResetForm({
         phone: form.phone.trim(),
+        role: "",
         step: "request",
         otpDelivered: false,
         otp: "",
@@ -181,6 +204,25 @@ export default function AuthPage({ onLogin }) {
         {notice && (
           <div className="status-message success" role="status">
             <span>{notice}</span>
+          </div>
+        )}
+
+        {roleChoices && (
+          <div className="status-message info" role="group" aria-label={t("auth.chooseAccountRole")} style={{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
+            <span>{t("auth.chooseAccountRole")}</span>
+            <div className="button-row">
+              {roleChoices.map((roleOpt) => (
+                <button
+                  key={roleOpt}
+                  type="button"
+                  className="primary btn-compact"
+                  disabled={submitting}
+                  onClick={() => (isResetting ? submitReset(null, roleOpt) : submit(null, roleOpt))}
+                >
+                  {roleOpt === "vendor" ? `📊 ${t("auth.roleVendor")}` : `🧺 ${t("auth.roleCustomer")}`}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 

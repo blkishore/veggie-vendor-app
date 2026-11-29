@@ -100,10 +100,10 @@ export const api = {
   login: (credentials) => request("/auth/login", { method: "POST", body: JSON.stringify(credentials) }),
   register: (data) => request("/auth/register", { method: "POST", body: JSON.stringify(data) }),
   me: () => request("/auth/me"),
-  requestPasswordReset: (phone) =>
+  requestPasswordReset: (phone, role = null) =>
     request("/auth/reset-password/request", {
       method: "POST",
-      body: JSON.stringify({ phone }),
+      body: JSON.stringify(role ? { phone, role } : { phone }),
     }),
   confirmPasswordReset: (payload) =>
     request("/auth/reset-password/confirm", {

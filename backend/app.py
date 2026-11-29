@@ -695,10 +695,16 @@ def register_user():
         return jsonify({"error": "role must be vendor or customer"}), 400
 
     if mongo_store.is_enabled():
-        if mongo_store.get_user_by_phone(phone):
-            return jsonify({"error": "phone already registered"}), 400
-    elif User.query.filter_by(phone=phone).first():
-        return jsonify({"error": "phone already registered"}), 400
+        if mongo_store.get_user_by_phone(phone, role=role):
+            return jsonify({
+                "error": "phone already registered",
+                "message": f"This phone number already has a {role} account. Please sign in instead.",
+            }), 400
+    elif User.query.filter_by(phone=phone, role=role).first():
+        return jsonify({
+            "error": "phone already registered",
+            "message": f"This phone number already has a {role} account. Please sign in instead.",
+        }), 400
 
     preferred_vendor_id = data.get("preferred_vendor_id")
     if preferred_vendor_id is not None and preferred_vendor_id != "":
@@ -806,13 +812,28 @@ def login_user():
 
     phone = str(data.get("phone") or "").strip()
     password = data.get("password")
+    role = str(data.get("role") or "").strip().lower() or None
+    if role is not None and role not in {"vendor", "customer"}:
+        return jsonify({"error": "invalid_mode", "message": "role must be vendor or customer"}), 400
     if not phone or not password:
         return jsonify({"error": "phone and password are required"}), 400
 
     if mongo_store.is_enabled():
-        user_doc = mongo_store.get_user_by_phone(phone)
-        if not user_doc or not check_password_hash(user_doc["password_hash"], password):
+        if role:
+            u_doc = mongo_store.get_user_by_phone(phone, role=role)
+            candidates = [u_doc] if u_doc else []
+        else:
+            candidates = mongo_store.get_users_by_phone(phone)
+        matched_docs = [doc for doc in candidates if check_password_hash(doc["password_hash"], password)]
+        if not matched_docs:
             return jsonify({"error": "invalid_credentials"}), 401
+        if len(matched_docs) > 1:
+            return jsonify({
+                "error": "choose_role",
+                "roles": [doc["role"] for doc in matched_docs],
+                "message": "This phone has both Vendor and Customer accounts. Choose which account to sign in to.",
+            }), 409
+        user_doc = matched_docs[0]
         profile_doc = (
             mongo_store.get_vendor_by_user_id(user_doc["id"])
             if user_doc["role"] == "vendor"
@@ -833,9 +854,20 @@ def login_user():
             "profile": profile_out,
         })
 
-    user = User.query.filter_by(phone=phone).first()
-    if not user or not check_password_hash(user.password_hash, password):
+    query = User.query.filter_by(phone=phone)
+    if role:
+        query = query.filter_by(role=role)
+    candidates = query.all()
+    matched = [u for u in candidates if check_password_hash(u.password_hash, password)]
+    if not matched:
         return jsonify({"error": "invalid_credentials"}), 401
+    if len(matched) > 1:
+        return jsonify({
+            "error": "choose_role",
+            "roles": [u.role for u in matched],
+            "message": "This phone has both Vendor and Customer accounts. Choose which account to sign in to.",
+        }), 409
+    user = matched[0]
 
     token = make_token(user)
     profile = None
@@ -859,21 +891,30 @@ def auth_me():
     return jsonify({"user": user.to_dict(), "profile": profile})
 
 
-def _find_account_for_phone(phone: str) -> User | None:
+def _find_accounts_for_phone(phone: str, role: str | None = None) -> list[User]:
     clean_phone = (phone or "").strip()
+    clean_role = (role or "").strip().lower() or None
     if not clean_phone:
-        return None
+        return []
     if mongo_store.is_enabled():
-        user_doc = mongo_store.get_user_by_phone(clean_phone)
-        if not user_doc:
-            return None
-        profile_doc = (
-            mongo_store.get_vendor_by_user_id(user_doc["id"])
-            if user_doc["role"] == "vendor"
-            else mongo_store.get_buyer_by_user_id(user_doc["id"])
-        )
-        return _sync_sql_user_mirror(user_doc, profile_doc)
-    return User.query.filter_by(phone=clean_phone).first()
+        if clean_role:
+            u_doc = mongo_store.get_user_by_phone(clean_phone, role=clean_role)
+            docs = [u_doc] if u_doc else []
+        else:
+            docs = mongo_store.get_users_by_phone(clean_phone)
+        out: list[User] = []
+        for user_doc in docs:
+            profile_doc = (
+                mongo_store.get_vendor_by_user_id(user_doc["id"])
+                if user_doc["role"] == "vendor"
+                else mongo_store.get_buyer_by_user_id(user_doc["id"])
+            )
+            out.append(_sync_sql_user_mirror(user_doc, profile_doc))
+        return out
+    q = User.query.filter_by(phone=clean_phone)
+    if clean_role:
+        q = q.filter_by(role=clean_role)
+    return q.all()
 
 
 def _set_user_password(user: User, new_password: str) -> None:
@@ -891,12 +932,20 @@ def request_password_reset():
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
     phone = str(data.get("phone") or "").strip()
+    role = str(data.get("role") or "").strip().lower() or None
     if not phone:
         return jsonify({"error": "phone is required"}), 400
 
-    user = _find_account_for_phone(phone)
-    if user is None:
+    accounts = _find_accounts_for_phone(phone, role=role)
+    if not accounts:
         return jsonify({"error": "account_not_found", "message": "No account found with that phone number."}), 404
+    if len(accounts) > 1:
+        return jsonify({
+            "error": "choose_role",
+            "roles": [u.role for u in accounts],
+            "message": "This phone has both Vendor and Customer accounts. Choose which account password to reset.",
+        }), 409
+    user = accounts[0]
 
     PasswordResetCode.query.filter_by(user_id=user.id, used=False).update({"used": True}, synchronize_session=False)
     otp = f"{secrets.randbelow(900000) + 100000}"
@@ -940,6 +989,7 @@ def confirm_password_reset():
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
     phone = str(data.get("phone") or "").strip()
+    role = str(data.get("role") or "").strip().lower() or None
     new_password = str(data.get("new_password") or "")
     otp = str(data.get("otp") or "").strip()
     account_name = str(data.get("account_name") or "").strip().lower()
@@ -949,9 +999,16 @@ def confirm_password_reset():
     if len(new_password) < 4:
         return jsonify({"error": "password_too_short", "message": "Password must be at least 4 characters."}), 400
 
-    user = _find_account_for_phone(phone)
-    if user is None:
+    accounts = _find_accounts_for_phone(phone, role=role)
+    if not accounts:
         return jsonify({"error": "account_not_found", "message": "No account found with that phone number."}), 404
+    if len(accounts) > 1:
+        return jsonify({
+            "error": "choose_role",
+            "roles": [u.role for u in accounts],
+            "message": "This phone has both Vendor and Customer accounts. Choose which account password to reset.",
+        }), 409
+    user = accounts[0]
 
     reset_row = (
         PasswordResetCode.query.filter_by(user_id=user.id, used=False)
@@ -3785,14 +3842,14 @@ def receive_whatsapp_webhook():
                     or ""
                 ).strip()
                 last10 = from_digits[-10:] if len(from_digits) >= 10 else from_digits
+                phone_match = db.or_(
+                    User.phone == from_digits,
+                    User.phone == f"+{from_digits}",
+                    User.phone.endswith(last10),
+                )
                 matched_user = (
-                    User.query.filter(
-                        db.or_(
-                            User.phone == from_digits,
-                            User.phone == f"+{from_digits}",
-                            User.phone.endswith(last10),
-                        )
-                    ).first()
+                    User.query.filter(User.role == "customer", phone_match).first()
+                    or User.query.filter(phone_match).first()
                 )
                 processed += 1
 

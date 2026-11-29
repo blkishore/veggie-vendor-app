@@ -99,6 +99,7 @@ const TRANSLATIONS = {
     "auth.changePassword": "Change password",
     "auth.currentPassword": "Current password",
     "auth.passwordUpdated": "Password changed successfully.",
+    "auth.chooseAccountRole": "This phone has both a Vendor and Customer account. Choose which one to open:",
 
     "profile.account": "Account",
     "profile.vendorBadge": "Vendor account",
@@ -603,6 +604,7 @@ const TRANSLATIONS = {
     "auth.passwordTooShort": "கடவுச்சொல் குறைந்தது 4 எழுத்துகள் இருக்க வேண்டும்.",
     "auth.resetSubmit": "கடவுச்சொல்லை மாற்று",
     "auth.resetSuccess": "கடவுச்சொல் மாற்றப்பட்டது! புதிய கடவுச்சொல்லுடன் உள்நுழையவும்.",
+    "auth.chooseAccountRole": "இந்த எண்ணில் வியாபாரி மற்றும் வாடிக்கையாளர் என இரு கணக்குகள் உள்ளன. எதைத் திறக்க வேண்டும் என்பதைத் தேர்ந்தெடுக்கவும்:",
     "auth.backToSignIn": "உள்நுழைவுக்குத் திரும்பு",
     "auth.changePassword": "கடவுச்சொல்லை மாற்று",
     "auth.currentPassword": "தற்போதைய கடவுச்சொல்",
@@ -1082,6 +1084,7 @@ const TRANSLATIONS = {
     "auth.storeName": "दुकान या ठेले का नाम",
     "auth.storeNamePlaceholder": "जैसे: मीना फ्रेश मार्केट",
     "auth.createAccount": "खाता बनाएं",
+    "auth.chooseAccountRole": "इस फ़ोन पर विक्रेता और ग्राहक दोनों खाते हैं। चुनें कि कौन सा खाता खोलना है:",
     "auth.signIn": "साइन इन करें",
     "auth.alreadyAccount": "क्या पहले से खाता है?",
     "auth.newUser": "नए उपयोगकर्ता हैं?",

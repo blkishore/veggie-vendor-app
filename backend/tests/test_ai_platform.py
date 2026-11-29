@@ -397,3 +397,61 @@ def test_vision_scan_accepts_heic_or_extensionless_mobile_upload(client, seeded,
     body = resp.get_json()
     assert len(body["items"]) == 1
     assert body["items"][0]["name"] == "Tomato"
+
+
+def test_same_phone_once_per_vendor_and_customer_role(app, client):
+    shared_phone = "9840012345"
+
+    # 1. Register vendor with shared_phone -> 201
+    r_v = client.post("/api/auth/register", json={
+        "name": "Meena Stall",
+        "phone": shared_phone,
+        "password": "password123",
+        "role": "vendor",
+    })
+    assert r_v.status_code == 201
+    assert r_v.get_json()["user"]["role"] == "vendor"
+
+    # 2. Registering a SECOND vendor with same phone is rejected -> 400
+    r_v2 = client.post("/api/auth/register", json={
+        "name": "Meena Duplicate",
+        "phone": shared_phone,
+        "password": "password123",
+        "role": "vendor",
+    })
+    assert r_v2.status_code == 400
+
+    # 3. Registering a CUSTOMER with the SAME phone succeeds -> 201
+    r_c = client.post("/api/auth/register", json={
+        "name": "Meena Buyer",
+        "phone": shared_phone,
+        "password": "password123",
+        "role": "customer",
+    })
+    assert r_c.status_code == 201
+    assert r_c.get_json()["user"]["role"] == "customer"
+
+    # 4. Registering a SECOND customer with same phone is rejected -> 400
+    r_c2 = client.post("/api/auth/register", json={
+        "name": "Meena Buyer Two",
+        "phone": shared_phone,
+        "password": "password123",
+        "role": "customer",
+    })
+    assert r_c2.status_code == 400
+
+    # 5. Logging in without role when both share same password prompts 409 choose_role
+    r_ambig = client.post("/api/auth/login", json={
+        "phone": shared_phone,
+        "password": "password123",
+    })
+    assert r_ambig.status_code == 409
+    assert r_ambig.get_json()["error"] == "choose_role"
+
+    # 6. Logging in with explicit role selects that exact account
+    r_login_v = client.post("/api/auth/login", json={"phone": shared_phone, "password": "password123", "role": "vendor"})
+    r_login_c = client.post("/api/auth/login", json={"phone": shared_phone, "password": "password123", "role": "customer"})
+    assert r_login_v.status_code == 200
+    assert r_login_v.get_json()["user"]["role"] == "vendor"
+    assert r_login_c.status_code == 200
+    assert r_login_c.get_json()["user"]["role"] == "customer"

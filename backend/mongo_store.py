@@ -61,7 +61,11 @@ def _get_db():
             )
         mdb = _CLIENT_STATE["client"][db_name]
         if not _CLIENT_STATE["indexes_ready"]:
-            mdb.users.create_index("phone", unique=True)
+            try:
+                mdb.users.drop_index("phone_1")
+            except Exception:
+                pass
+            mdb.users.create_index([("phone", 1), ("role", 1)], unique=True)
             mdb.vendors.create_index("phone", unique=True)
             mdb.vendors.create_index("user_id", unique=True)
             mdb.buyers.create_index("phone", unique=True)
@@ -138,8 +142,15 @@ def buyer_doc_to_dict(doc: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def get_user_by_phone(phone: str) -> dict[str, Any] | None:
-    return _get_db().users.find_one({"phone": phone})
+def get_user_by_phone(phone: str, role: str | None = None) -> dict[str, Any] | None:
+    query: dict[str, Any] = {"phone": phone}
+    if role:
+        query["role"] = role
+    return _get_db().users.find_one(query)
+
+
+def get_users_by_phone(phone: str) -> list[dict[str, Any]]:
+    return list(_get_db().users.find({"phone": phone}))
 
 
 def get_user_by_id(user_id: int) -> dict[str, Any] | None:

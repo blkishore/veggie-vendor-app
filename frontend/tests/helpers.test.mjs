@@ -126,4 +126,6 @@ test("push notification helpers and vision translations work safely in Node", ()
   assert.equal(formatQuantityUnit(0.5, "kg"), "500g");
   assert.equal(formatQuantityUnit(1.5, "kg"), "1.5 kg");
   assert.equal(formatQuantityUnit(2, "bunch"), "2 bunch");
+  assert.equal(translate("en", "auth.chooseAccountRole").length > 10, true);
+  assert.equal(translate("ta", "auth.chooseAccountRole").length > 10, true);
 });
