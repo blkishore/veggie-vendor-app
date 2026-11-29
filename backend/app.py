@@ -48,6 +48,7 @@ from qr_svg import render_qr_svg
 from storage import delete_photo_file, get_photo_bytes, get_storage_status, save_photo_bytes
 from vision_scanner import is_vision_enabled, scan_produce_or_bill_image
 from voice_transcribe import is_groq_whisper_enabled, transcribe_audio_bytes
+from app_version import get_app_version_info
 import mongo_store
 import turso_dbapi
 
@@ -4033,6 +4034,21 @@ def list_my_support_feedback():
         "items": [r.to_dict() for r in rows],
         **_support_contact_links(),
     })
+
+
+@app.get("/api/app-version")
+def app_version():
+    """Latest mobile APK / web build metadata for in-app update prompts.
+    ---
+    tags:
+      - System
+    responses:
+      200:
+        description: Latest available app version metadata
+    """
+    return jsonify(
+        get_app_version_info(allow_github_fetch=not bool(app.config.get("TESTING")))
+    )
 
 
 @app.get("/api/health")

@@ -18,6 +18,11 @@ import {
   getLastRegisteredPushToken,
   isNativePushSupported,
 } from "../src/utils/pushNotifications.js";
+import {
+  evaluateUpdateAvailable,
+  getCurrentAppBuild,
+  getCurrentAppVersion,
+} from "../src/utils/appUpdate.js";
 
 test("todayISO formats YYYY-MM-DD in local time", () => {
   const today = todayISO(0);
@@ -128,4 +133,38 @@ test("push notification helpers and vision translations work safely in Node", ()
   assert.equal(formatQuantityUnit(2, "bunch"), "2 bunch");
   assert.equal(translate("en", "auth.chooseAccountRole").length > 10, true);
   assert.equal(translate("ta", "auth.chooseAccountRole").length > 10, true);
+});
+
+test("appUpdate helpers detect newer server build and enforce min_supported_build", () => {
+  assert.equal(getCurrentAppBuild("42"), 42);
+  assert.equal(getCurrentAppBuild(""), 0);
+  assert.equal(getCurrentAppVersion("1.0.42"), "1.0.42");
+
+  // No banner in local dev when currentBuild is 0 or already up to date
+  assert.equal(
+    evaluateUpdateAvailable({ latest_build: 10, latest_version: "1.0.10" }, { currentBuild: 0 }).updateAvailable,
+    false
+  );
+  assert.equal(
+    evaluateUpdateAvailable({ latest_build: 10, latest_version: "1.0.10" }, { currentBuild: 10 }).updateAvailable,
+    false
+  );
+
+  // Detects newer APK build cleanly
+  const upd = evaluateUpdateAvailable(
+    {
+      latest_build: 15,
+      latest_version: "1.0.15",
+      min_supported_build: 12,
+      apk_url: "https://github.com/blkishore/veggie-vendor-app/releases/download/apk-latest/veggie-vendor.apk",
+    },
+    { currentBuild: 10, isNative: true }
+  );
+  assert.equal(upd.updateAvailable, true);
+  assert.equal(upd.forceUpdate, true);
+  assert.equal(upd.latestVersion, "1.0.15");
+  assert.equal(upd.isNative, true);
+  assert.equal(translate("en", "update.downloadBtn"), "Download Update");
+  assert.equal(translate("ta", "update.downloadBtn"), "அப்டேட் பதிவிறக்கு");
+  assert.equal(translate("hi", "update.downloadBtn"), "अपडेट डाउनलोड करें");
 });

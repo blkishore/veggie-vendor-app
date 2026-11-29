@@ -324,6 +324,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getMySupportFeedback: () => request("/support/feedback"),
+  getAppVersion: () => request("/app-version"),
   resolveAssetUrl: (url) => {
     if (!url) return "";
     if (url.startsWith("http://") || url.startsWith("https://")) return url;

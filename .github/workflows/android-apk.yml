@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_number:
+        description: "Numeric build number stamped into APK & Vite bundle"
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       api_base:
@@ -24,6 +29,10 @@ on:
         required: false
         type: boolean
         default: true
+      build_number:
+        description: "Optional build number override (defaults to GitHub run number)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -62,6 +71,8 @@ jobs:
         working-directory: frontend
         env:
           VITE_API_BASE: ${{ inputs.api_base || vars.VITE_API_BASE || 'https://veggie-vendor-app.onrender.com/api' }}
+          VITE_APP_BUILD: ${{ inputs.build_number || github.run_number }}
+          VITE_APP_VERSION: 1.0.${{ inputs.build_number || github.run_number }}
         run: |
           npm ci
           npm run build
@@ -78,10 +89,14 @@ jobs:
 
       - name: Build Android Debug APK
         working-directory: frontend/android
+        env:
+          APP_BUILD_NUM: ${{ inputs.build_number || github.run_number }}
         run: |
           chmod +x gradlew
           for attempt in 1 2 3; do
-            if ./gradlew assembleDebug --no-daemon --max-workers=2; then
+            if ./gradlew assembleDebug --no-daemon --max-workers=2 \
+              -PappVersionCode="$APP_BUILD_NUM" \
+              -PappVersionName="1.0.$APP_BUILD_NUM"; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -105,6 +120,7 @@ jobs:
           name: Veggie Vendor Android APK (Latest)
           body: |
             Latest Android `.apk` built automatically from `main` pointing to `${{ inputs.api_base || vars.VITE_API_BASE || 'https://veggie-vendor-app.onrender.com/api' }}`.
+            Build: #${{ inputs.build_number || github.run_number }} | Version: 1.0.${{ inputs.build_number || github.run_number }}
             Enable "Install unknown apps" on Android if prompted when installing.
           files: frontend/android/veggie-vendor.apk
           overwrite_files: true

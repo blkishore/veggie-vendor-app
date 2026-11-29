@@ -5,7 +5,7 @@ import NotificationBell from "./NotificationBell.jsx";
 
 export default function AppHeader({ user, onLogout }) {
   const { lang, setLang, t } = useLanguage();
-  const { pushBanner, dismissPushBanner } = useAuth();
+  const { pushBanner, dismissPushBanner, appUpdate, dismissAppUpdate } = useAuth();
 
   return (
     <>
@@ -47,6 +47,50 @@ export default function AppHeader({ user, onLogout }) {
           )}
         </div>
       </header>
+      {appUpdate?.updateAvailable && (
+        <div className="update-banner" role="region" aria-label={t("update.availableTitle", { version: appUpdate.latestVersion })}>
+          <div className="update-banner-main">
+            <strong>🔄 {t("update.availableTitle", { version: appUpdate.latestVersion })}</strong>
+            <span className="small-note">
+              {appUpdate.releaseNotes
+                ? appUpdate.releaseNotes
+                : appUpdate.isNative
+                  ? t("update.apkDesc")
+                  : t("update.webDesc")}
+            </span>
+          </div>
+          <div className="update-banner-actions">
+            {appUpdate.isNative && appUpdate.apkUrl ? (
+              <a
+                className="primary btn-compact"
+                href={appUpdate.apkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ textDecoration: "none" }}
+              >
+                ⬇️ {t("update.downloadBtn")}
+              </a>
+            ) : (
+              <button
+                type="button"
+                className="primary btn-compact"
+                onClick={() => window.location.reload()}
+              >
+                🔄 {t("update.refreshBtn")}
+              </button>
+            )}
+            {!appUpdate.forceUpdate && (
+              <button
+                type="button"
+                className="ghost btn-compact"
+                onClick={dismissAppUpdate}
+              >
+                {t("update.laterBtn")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {pushBanner && (
         <div
           className="status-message success"

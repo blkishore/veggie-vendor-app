@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
+import { evaluateUpdateAvailable } from "../utils/appUpdate.js";
 import {
   getLastRegisteredPushToken,
   notifyBrowserIfPermitted,
@@ -16,6 +17,8 @@ export function AuthProvider({ children }) {
   const [messages, setMessages] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [messageChannels, setMessageChannels] = useState({ in_app: true });
+  const [appUpdate, setAppUpdate] = useState(null);
+  const dismissedBuildRef = useRef(0);
   const seenMsgIdsRef = useRef(null);
 
   const refreshMessages = useCallback(async () => {
@@ -96,6 +99,43 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    async function checkForAppUpdate() {
+      try {
+        const serverInfo = await api.getAppVersion();
+        if (!active) return;
+        const evaluated = evaluateUpdateAvailable(serverInfo);
+        if (
+          evaluated.updateAvailable &&
+          (evaluated.forceUpdate || dismissedBuildRef.current !== evaluated.latestBuild)
+        ) {
+          setAppUpdate(evaluated);
+        } else {
+          setAppUpdate(null);
+        }
+      } catch {
+        // Non-blocking update check
+      }
+    }
+
+    checkForAppUpdate();
+    function handleVisibility() {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        checkForAppUpdate();
+      }
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibility);
+    }
+    return () => {
+      active = false;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibility);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!auth?.user?.id || !api.hasAuthToken()) {
       seenMsgIdsRef.current = null;
       return undefined;
@@ -170,6 +210,13 @@ export function AuthProvider({ children }) {
   }, []);
 
   const dismissPushBanner = useCallback(() => setPushBanner(null), []);
+  const dismissAppUpdate = useCallback(() => {
+    setAppUpdate((prev) => {
+      if (prev?.forceUpdate) return prev;
+      if (prev?.latestBuild) dismissedBuildRef.current = prev.latestBuild;
+      return null;
+    });
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -182,6 +229,8 @@ export function AuthProvider({ children }) {
         updateProfile,
         pushBanner,
         dismissPushBanner,
+        appUpdate,
+        dismissAppUpdate,
         messages,
         unreadCount,
         messageChannels,
