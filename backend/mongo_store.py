@@ -38,6 +38,23 @@ def is_enabled() -> bool:
     return True
 
 
+def _ensure_indexes_on_db(mdb) -> dict[str, list[str]]:
+    """Drop legacy phone_1 index if present and ensure required unique indexes."""
+    try:
+        mdb.users.drop_index("phone_1")
+    except Exception:
+        pass
+    mdb.users.create_index([("phone", 1), ("role", 1)], unique=True)
+    mdb.vendors.create_index("phone", unique=True)
+    mdb.vendors.create_index("user_id", unique=True)
+    mdb.buyers.create_index("phone", unique=True)
+    mdb.buyers.create_index("user_id", unique=True)
+    return {
+        col: sorted(mdb[col].index_information().keys())
+        for col in ("users", "vendors", "buyers")
+    }
+
+
 def _get_db():
     uri = os.environ.get("MONGODB_URI", "").strip()
     if not uri:
@@ -61,17 +78,21 @@ def _get_db():
             )
         mdb = _CLIENT_STATE["client"][db_name]
         if not _CLIENT_STATE["indexes_ready"]:
-            try:
-                mdb.users.drop_index("phone_1")
-            except Exception:
-                pass
-            mdb.users.create_index([("phone", 1), ("role", 1)], unique=True)
-            mdb.vendors.create_index("phone", unique=True)
-            mdb.vendors.create_index("user_id", unique=True)
-            mdb.buyers.create_index("phone", unique=True)
-            mdb.buyers.create_index("user_id", unique=True)
+            _ensure_indexes_on_db(mdb)
             _CLIENT_STATE["indexes_ready"] = True
         return mdb
+
+
+def ensure_indexes(force: bool = False) -> dict[str, list[str]]:
+    """Ensure all MongoDB indexes exist (re-checking when force=True)."""
+    if force:
+        with _CLIENT_LOCK:
+            _CLIENT_STATE["indexes_ready"] = False
+    mdb = _get_db()
+    return {
+        col: sorted(mdb[col].index_information().keys())
+        for col in ("users", "vendors", "buyers")
+    }
 
 
 def _ensure_counter_floor(mdb, counter_name: str, min_val: int) -> None:
@@ -374,3 +395,98 @@ def ping() -> bool:
         return True
     except Exception:
         return False
+
+
+def get_status() -> dict[str, Any]:
+    """Return connection health, collection counts, and index names (no credentials)."""
+    if not is_enabled():
+        return {"enabled": False}
+    db_name = os.environ.get("MONGODB_DB", "veggie_vendor").strip() or "veggie_vendor"
+    try:
+        mdb = _get_db()
+        mdb.client.admin.command("ping")
+        counts = {
+            col: mdb[col].count_documents({})
+            for col in ("users", "vendors", "buyers", "counters")
+        }
+        indexes = {
+            col: sorted(mdb[col].index_information().keys())
+            for col in ("users", "vendors", "buyers")
+        }
+        return {
+            "enabled": True,
+            "connected": True,
+            "database": db_name,
+            "counts": counts,
+            "indexes": indexes,
+        }
+    except Exception as exc:
+        return {
+            "enabled": True,
+            "connected": False,
+            "database": db_name,
+            "error": str(exc),
+        }
+
+
+def delete_accounts_by_phone(phone: str, role: str | None = None) -> dict[str, Any]:
+    """Delete matching user and profile documents by phone (optionally scoped to role)."""
+    clean_phone = (phone or "").strip()
+    clean_role = (role or "").strip().lower() or None
+    if not clean_phone:
+        raise ValueError("phone is required")
+    mdb = _get_db()
+
+    user_filter: dict[str, Any] = {"phone": clean_phone}
+    if clean_role:
+        user_filter["role"] = clean_role
+    matched_users = list(mdb.users.find(user_filter, {"id": 1, "role": 1}))
+    user_ids = [int(u["id"]) for u in matched_users if u.get("id") is not None]
+
+    vendor_ids: list[int] = []
+    buyer_ids: list[int] = []
+    deleted = {"users": 0, "vendors": 0, "buyers": 0}
+
+    if clean_role in (None, "vendor"):
+        v_query: dict[str, Any] = (
+            {"$or": [{"phone": clean_phone}, {"user_id": {"$in": user_ids}}]}
+            if user_ids
+            else {"phone": clean_phone}
+        )
+        vendor_docs = list(mdb.vendors.find(v_query, {"id": 1}))
+        vendor_ids = [int(v["id"]) for v in vendor_docs if v.get("id") is not None]
+        if vendor_ids:
+            mdb.buyers.update_many(
+                {"preferred_vendor_id": {"$in": vendor_ids}},
+                {"$set": {"preferred_vendor_id": None}},
+            )
+        deleted["vendors"] = int(mdb.vendors.delete_many(v_query).deleted_count)
+
+    if clean_role in (None, "customer"):
+        b_query: dict[str, Any] = (
+            {"$or": [{"phone": clean_phone}, {"user_id": {"$in": user_ids}}]}
+            if user_ids
+            else {"phone": clean_phone}
+        )
+        buyer_docs = list(mdb.buyers.find(b_query, {"id": 1}))
+        buyer_ids = [int(b["id"]) for b in buyer_docs if b.get("id") is not None]
+        deleted["buyers"] = int(mdb.buyers.delete_many(b_query).deleted_count)
+
+    deleted["users"] = int(mdb.users.delete_many(user_filter).deleted_count)
+    return {
+        "deleted": deleted,
+        "user_ids": user_ids,
+        "vendor_ids": vendor_ids,
+        "buyer_ids": buyer_ids,
+    }
+
+
+def reset_all_accounts() -> dict[str, int]:
+    """Delete all user, vendor, buyer, and counter documents from MongoDB."""
+    mdb = _get_db()
+    return {
+        "users": int(mdb.users.delete_many({}).deleted_count),
+        "vendors": int(mdb.vendors.delete_many({}).deleted_count),
+        "buyers": int(mdb.buyers.delete_many({}).deleted_count),
+        "counters": int(mdb.counters.delete_many({}).deleted_count),
+    }

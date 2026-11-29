@@ -1,8 +1,16 @@
-"""Lightweight, idempotent schema migrations for SQLite and PostgreSQL."""
+"""Lightweight, idempotent schema migrations for SQLite, Turso, and PostgreSQL."""
 from datetime import datetime, timezone
+import os
+import re
+from typing import Any
 from sqlalchemy import inspect, text
 
 from models import db
+
+SQL_MIGRATIONS_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "sql", "migrations"
+)
+_READ_ONLY_SQL_PREFIXES = ("SELECT", "WITH", "EXPLAIN", "VALUES")
 
 
 def _ensure_migrations_table():
@@ -186,8 +194,184 @@ MIGRATIONS = [
 ]
 
 
-def run_migrations(flask_app) -> list[str]:
-    """Create missing tables and apply any unapplied incremental migrations."""
+def _strip_leading_sql_comments(stmt: str) -> str:
+    """Remove leading whitespace and SQL comments to inspect the command verb."""
+    s = stmt.lstrip()
+    while s:
+        if s.startswith("--"):
+            nl = s.find("\n")
+            s = "" if nl == -1 else s[nl + 1:].lstrip()
+        elif s.startswith("/*"):
+            end = s.find("*/")
+            s = "" if end == -1 else s[end + 2:].lstrip()
+        else:
+            break
+    return s
+
+
+def split_sql_statements(sql_text: str) -> list[str]:
+    """Split a SQL script into executable statements, ignoring quotes and comments."""
+    statements: list[str] = []
+    buf: list[str] = []
+    n = len(sql_text)
+    i = 0
+    in_single = False
+    in_double = False
+    in_line_comment = False
+    in_block_comment = False
+
+    while i < n:
+        ch = sql_text[i]
+        nxt = sql_text[i + 1] if i + 1 < n else ""
+
+        if in_line_comment:
+            buf.append(ch)
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+
+        if in_block_comment:
+            buf.append(ch)
+            if ch == "*" and nxt == "/":
+                buf.append(nxt)
+                in_block_comment = False
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if in_single:
+            buf.append(ch)
+            if ch == "'" and nxt == "'":
+                buf.append(nxt)
+                i += 2
+                continue
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+
+        if in_double:
+            buf.append(ch)
+            if ch == '"' and nxt == '"':
+                buf.append(nxt)
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            i += 1
+            continue
+
+        if ch == "-" and nxt == "-":
+            in_line_comment = True
+            buf.append("--")
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            buf.append("/*")
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == ";":
+            candidate = "".join(buf).strip()
+            if _strip_leading_sql_comments(candidate):
+                statements.append(candidate)
+            buf = []
+            i += 1
+            continue
+
+        buf.append(ch)
+        i += 1
+
+    trailing = "".join(buf).strip()
+    if _strip_leading_sql_comments(trailing):
+        statements.append(trailing)
+    return statements
+
+
+def is_read_only_sql_statement(stmt: str) -> bool:
+    """Return True only for non-mutating SELECT/WITH/EXPLAIN queries."""
+    cleaned = _strip_leading_sql_comments(stmt)
+    if not cleaned:
+        return True
+    first_word = re.split(r"\s+", cleaned, maxsplit=1)[0].upper()
+    return first_word in _READ_ONLY_SQL_PREFIXES
+
+
+def discover_sql_migrations(migrations_dir: str | None = None) -> list[tuple[str, str]]:
+    """Return sorted (migration_id, filepath) pairs from backend/sql/migrations/*.sql."""
+    target_dir = migrations_dir or SQL_MIGRATIONS_DIR
+    if not os.path.isdir(target_dir):
+        return []
+    known_python_ids = {mid for mid, _ in MIGRATIONS}
+    discovered: list[tuple[str, str]] = []
+    for name in sorted(os.listdir(target_dir)):
+        if not name.lower().endswith(".sql"):
+            continue
+        mid = os.path.splitext(name)[0]
+        if mid in known_python_ids:
+            continue
+        discovered.append((mid, os.path.join(target_dir, name)))
+    return discovered
+
+
+def all_defined_migration_ids(migrations_dir: str | None = None) -> list[str]:
+    """Return ordered list of Python + .sql migration IDs."""
+    return [mid for mid, _ in MIGRATIONS] + [
+        mid for mid, _ in discover_sql_migrations(migrations_dir)
+    ]
+
+
+def execute_sql_script(sql_text: str, *, allow_writes: bool = False) -> list[dict[str, Any]]:
+    """Execute SQL statements inside a transaction and return per-statement summaries."""
+    statements = split_sql_statements(sql_text)
+    if not statements:
+        raise ValueError("SQL script contains no executable statements")
+    if not allow_writes:
+        mutating = [s for s in statements if not is_read_only_sql_statement(s)]
+        if mutating:
+            raise ValueError(
+                "SQL script contains write or DDL statements; pass --yes to confirm execution"
+            )
+
+    results: list[dict[str, Any]] = []
+    with db.engine.begin() as conn:
+        for idx, stmt in enumerate(statements, start=1):
+            res = conn.exec_driver_sql(stmt)
+            preview = _strip_leading_sql_comments(stmt).splitlines()[0][:120]
+            if res.returns_rows:
+                rows = [dict(row._mapping) for row in res.fetchall()]
+                results.append({
+                    "statement_index": idx,
+                    "preview": preview,
+                    "type": "query",
+                    "row_count": len(rows),
+                    "rows": rows,
+                })
+            else:
+                affected = int(res.rowcount) if res.rowcount is not None and res.rowcount >= 0 else 0
+                results.append({
+                    "statement_index": idx,
+                    "preview": preview,
+                    "type": "execute",
+                    "affected_rows": affected,
+                })
+    return results
+
+
+def run_migrations(flask_app, sql_migrations_dir: str | None = None) -> list[str]:
+    """Create missing tables and apply any unapplied Python or .sql migrations."""
     applied_now: list[str] = []
     with flask_app.app_context():
         db.create_all()
@@ -198,4 +382,12 @@ def run_migrations(flask_app) -> list[str]:
                 fn()
                 _record_migration(migration_id)
                 applied_now.append(migration_id)
+                done.add(migration_id)
+        for migration_id, sql_path in discover_sql_migrations(sql_migrations_dir):
+            if migration_id not in done:
+                with open(sql_path, "r", encoding="utf-8") as fh:
+                    execute_sql_script(fh.read(), allow_writes=True)
+                _record_migration(migration_id)
+                applied_now.append(migration_id)
+                done.add(migration_id)
     return applied_now
