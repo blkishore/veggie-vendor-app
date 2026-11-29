@@ -100,6 +100,21 @@ export const api = {
   login: (credentials) => request("/auth/login", { method: "POST", body: JSON.stringify(credentials) }),
   register: (data) => request("/auth/register", { method: "POST", body: JSON.stringify(data) }),
   me: () => request("/auth/me"),
+  requestPasswordReset: (phone) =>
+    request("/auth/reset-password/request", {
+      method: "POST",
+      body: JSON.stringify({ phone }),
+    }),
+  confirmPasswordReset: (payload) =>
+    request("/auth/reset-password/confirm", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  changePassword: (payload) =>
+    request("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   listVendors: () => request("/vendors"),
   listNearbyVendors: (lat, lng, radius_km = 5) =>
@@ -303,6 +318,12 @@ export const api = {
   },
   getAnomalies: (vendorId) => request(`/vendors/${vendorId}/anomalies`),
   getEvaluation: (vendorId) => request(`/vendors/${vendorId}/eval`),
+  submitSupportFeedback: (payload) =>
+    request("/support/feedback", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getMySupportFeedback: () => request("/support/feedback"),
   resolveAssetUrl: (url) => {
     if (!url) return "";
     if (url.startsWith("http://") || url.startsWith("https://")) return url;

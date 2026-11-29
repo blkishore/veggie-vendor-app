@@ -107,6 +107,14 @@ def _migration_008_order_tracking():
     db.create_all()
 
 
+def _migration_009_password_reset_codes():
+    db.create_all()
+
+
+def _migration_010_support_feedback():
+    db.create_all()
+
+
 MIGRATIONS = [
     ("001_vendor_upi_id", _migration_001_vendor_upi_id),
     ("002_create_missing_tables", _migration_002_create_missing_tables),
@@ -116,6 +124,8 @@ MIGRATIONS = [
     ("006_device_tokens", _migration_006_device_tokens),
     ("007_notifications", _migration_007_notifications),
     ("008_order_tracking", _migration_008_order_tracking),
+    ("009_password_reset_codes", _migration_009_password_reset_codes),
+    ("010_support_feedback", _migration_010_support_feedback),
 ]
 
 

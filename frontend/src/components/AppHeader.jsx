@@ -32,6 +32,15 @@ export default function AppHeader({ user, onLogout }) {
           </div>
           {user && <NotificationBell />}
           {user && (
+            <Link
+              className="ghost chat-speak-btn"
+              style={{ textDecoration: "none" }}
+              to="/support"
+            >
+              💬 {t("support.navShort")}
+            </Link>
+          )}
+          {user && (
             <button className="ghost" type="button" onClick={onLogout}>
               {t("common.signOut")}
             </button>

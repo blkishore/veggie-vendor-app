@@ -8,6 +8,7 @@ import VendorOrders from "./VendorOrders.jsx";
 import VendorProducts from "./VendorProducts.jsx";
 import VendorGalleryPage from "./VendorGalleryPage.jsx";
 import VendorSettings from "./VendorSettings.jsx";
+import SupportFeedbackPanel from "../components/SupportFeedbackPanel.jsx";
 
 export default function VendorDashboard({
   vendorId,
@@ -101,7 +102,7 @@ export default function VendorDashboard({
       )}
       {activeTab === "products" && (
         <section className="card">
-          <VendorProducts vendorId={vendorId} />
+          <VendorProducts vendorId={vendorId} onCatalogUpdated={loadAll} />
         </section>
       )}
       {activeTab === "gallery" && (
@@ -113,6 +114,9 @@ export default function VendorDashboard({
         <section className="card">
           <VendorSettings vendorId={vendorId} profile={auth?.profile || profile} />
         </section>
+      )}
+      {activeTab === "support" && (
+        <SupportFeedbackPanel pageContext="vendor-dashboard" />
       )}
     </DashboardLayout>
   );

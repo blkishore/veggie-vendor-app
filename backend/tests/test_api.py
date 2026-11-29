@@ -1401,3 +1401,83 @@ def test_whatsapp_webhook_and_activate_url(client, seeded, monkeypatch):
         m["category"] == "direct_message" and "Will reach stall at 6pm" in m["body"] and m["order_id"] == order_id
         for m in v_msgs
     )
+
+
+def test_password_reset_otp_name_fallback_and_change_password(client, seeded, monkeypatch):
+    import re
+    import app as app_module
+
+    # 1. Unknown phone returns 404
+    missing = client.post("/api/auth/reset-password/request", json={"phone": "9999988888"})
+    assert missing.status_code == 404
+
+    # 2. Request reset without external SMS/Push -> otp_delivered is False, account_name fallback allowed
+    req1 = client.post("/api/auth/reset-password/request", json={"phone": "9000000001"})
+    assert req1.status_code == 200
+    assert req1.get_json()["otp_delivered"] is False
+
+    bad_name = client.post(
+        "/api/auth/reset-password/confirm",
+        json={"phone": "9000000001", "account_name": "Wrong Name", "new_password": "newpass123"},
+    )
+    assert bad_name.status_code == 400
+
+    ok_name = client.post(
+        "/api/auth/reset-password/confirm",
+        json={"phone": "9000000001", "account_name": "Test Buyer", "new_password": "newpass123"},
+    )
+    assert ok_name.status_code == 200
+
+    assert client.post("/api/auth/login", json={"phone": "9000000001", "password": "buyerpass"}).status_code == 401
+    new_login = client.post("/api/auth/login", json={"phone": "9000000001", "password": "newpass123"})
+    assert new_login.status_code == 200
+
+    # 3. Signed-in change password
+    buyer_headers = {"Authorization": f"Bearer {new_login.get_json()['token']}"}
+    bad_chg = client.post(
+        "/api/auth/change-password",
+        headers=buyer_headers,
+        json={"current_password": "wrong", "new_password": "finalpass"},
+    )
+    assert bad_chg.status_code == 400
+    ok_chg = client.post(
+        "/api/auth/change-password",
+        headers=buyer_headers,
+        json={"current_password": "newpass123", "new_password": "finalpass"},
+    )
+    assert ok_chg.status_code == 200
+    assert client.post("/api/auth/login", json={"phone": "9000000001", "password": "finalpass"}).status_code == 200
+
+    # 4. When external OTP channel delivers, strict 6-digit OTP is enforced
+    captured_otps = []
+    orig_notify = app_module._notify_user
+
+    def _mock_notify_with_fcm(user_id, *, role, category, title, body, **kwargs):
+        res = orig_notify(user_id, role=role, category=category, title=title, body=body, **kwargs)
+        m = re.search(r"\b(\d{6})\b", body)
+        if m:
+            captured_otps.append(m.group(1))
+        if res is not None:
+            res["channels"] = ["in_app", "fcm_push"]
+        return res
+
+    monkeypatch.setattr(app_module, "_notify_user", _mock_notify_with_fcm)
+    req2 = client.post("/api/auth/reset-password/request", json={"phone": "9000000001"})
+    assert req2.status_code == 200
+    assert req2.get_json()["otp_delivered"] is True
+    assert len(captured_otps) == 1
+
+    # Name alone is rejected when OTP was delivered
+    name_only = client.post(
+        "/api/auth/reset-password/confirm",
+        json={"phone": "9000000001", "account_name": "Test Buyer", "new_password": "otpReset99"},
+    )
+    assert name_only.status_code == 400
+
+    # Valid OTP succeeds
+    otp_ok = client.post(
+        "/api/auth/reset-password/confirm",
+        json={"phone": "9000000001", "otp": captured_otps[0], "new_password": "otpReset99"},
+    )
+    assert otp_ok.status_code == 200
+    assert client.post("/api/auth/login", json={"phone": "9000000001", "password": "otpReset99"}).status_code == 200

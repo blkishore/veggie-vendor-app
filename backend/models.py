@@ -131,6 +131,7 @@ class Product(db.Model):
             "name_hi": self.name_hi,
             "common_spellings": self.common_spellings,
             "unit": self.unit,
+            "category": self.category or "vegetable",
         }
 
 
@@ -161,6 +162,7 @@ class VendorProduct(db.Model):
             "product_name_ta": self.product.name_ta if self.product else None,
             "product_name_hi": self.product.name_hi if self.product else None,
             "unit": self.product.unit if self.product else "unit",
+            "category": (self.product.category if self.product else None) or "vegetable",
             "price": self.price,
             "available": bool(self.available),
             "stock": self.stock,
@@ -510,5 +512,60 @@ class NotificationMessage(db.Model):
             "vendor_id": self.vendor_id,
             "is_read": bool(self.is_read),
             "metadata": self.metadata_json or {},
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class PasswordResetCode(db.Model):
+    """Short-lived hashed OTP & ownership challenge state for account password resets."""
+
+    __tablename__ = "password_reset_codes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    phone = db.Column(db.String(20), nullable=False, index=True)
+    code_hash = db.Column(db.String(255), nullable=False)
+    otp_delivered = db.Column(db.Boolean, nullable=False, default=False)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    used = db.Column(db.Boolean, nullable=False, default=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class SupportFeedback(db.Model):
+    """Customer and vendor support tickets, bug reports, and app suggestions."""
+
+    __tablename__ = "support_feedback"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True, index=True)
+    user_name = db.Column(db.String(120))
+    user_phone = db.Column(db.String(30))
+    role = db.Column(db.String(20), nullable=False, default="customer")
+    category = db.Column(db.String(40), nullable=False, default="general")
+    rating = db.Column(db.Integer)
+    subject = db.Column(db.String(160))
+    message = db.Column(db.Text, nullable=False)
+    page_context = db.Column(db.String(120))
+    status = db.Column(db.String(24), nullable=False, default="received")
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "user_name": self.user_name,
+            "user_phone": self.user_phone,
+            "role": self.role,
+            "category": self.category,
+            "rating": self.rating,
+            "subject": self.subject,
+            "message": self.message,
+            "page_context": self.page_context,
+            "status": self.status,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }

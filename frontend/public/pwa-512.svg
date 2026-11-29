@@ -1,1 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="88" fill="#f2f3ea"/><circle cx="256" cy="256" r="220" fill="#16281f"/><path d="M155 175h202v32H155zM155 239h202v32H155z" fill="#f2f3ea"/><path d="M143 311h226v48H143z" fill="#c1442d"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Veggie Vendor">
+  <defs>
+    <radialGradient id="vvBg" cx="46%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#1E4D38" />
+      <stop offset="100%" stop-color="#173C2C" />
+    </radialGradient>
+    <linearGradient id="vvTomato" x1="25%" y1="15%" x2="80%" y2="90%">
+      <stop offset="0%" stop-color="#F65B40" />
+      <stop offset="100%" stop-color="#D03124" />
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="492" height="492" rx="90" fill="url(#vvBg)" stroke="#D6F0DE" stroke-opacity="0.22" stroke-width="5" />
+  <ellipse cx="256" cy="392" rx="122" ry="24" fill="#08160F" fill-opacity="0.3" />
+  <path d="M256 205C224 165 160 144 123 176C139 117 205 93 256 144Z" fill="#4ADE80" />
+  <path d="M256 205C288 165 352 147 387 179C371 120 307 99 256 147Z" fill="#22C55E" />
+  <rect x="248" y="117" width="16" height="75" rx="8" fill="#BBF7D0" />
+  <ellipse cx="256" cy="280" rx="101" ry="88" fill="url(#vvTomato)" />
+  <ellipse cx="216" cy="243" rx="27" ry="15" transform="rotate(-30 216 243)" fill="#FFCECE" fill-opacity="0.7" />
+  <path d="M219 205L256 216L293 205L264 224L277 240L256 229L235 240L248 224Z" fill="#15803D" />
+  <path d="M136 315H376L352 389C348 401 337 408 324 408H188C175 408 164 401 160 389Z" fill="#FAFDF8" />
+  <rect x="117" y="296" width="278" height="32" rx="16" fill="#EFF7F0" />
+  <rect x="195" y="341" width="18" height="43" rx="9" fill="#173C2C" fill-opacity="0.9" />
+  <rect x="247" y="341" width="18" height="43" rx="9" fill="#173C2C" fill-opacity="0.9" />
+  <rect x="299" y="341" width="18" height="43" rx="9" fill="#173C2C" fill-opacity="0.9" />
+</svg>

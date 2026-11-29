@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, formatINR, todayISO } from "../api.js";
 import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
 import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.jsx";
+import SupportFeedbackPanel from "../components/SupportFeedbackPanel.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import { startVoiceCapture } from "../utils/voice.js";
@@ -29,6 +30,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
   const [sending, setSending] = useState(false);
 
   const [myOrders, setMyOrders] = useState([]);
+  const [expandedOrderId, setExpandedOrderId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
 
   const [freeText, setFreeText] = useState("");
@@ -543,6 +545,15 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
         >
           {t("customer.tomorrowsList")}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeMode === "support"}
+          className={`mode-tab${activeMode === "support" ? " active" : ""}`}
+          onClick={() => { setActiveMode("support"); setError(null); setNotice(null); }}
+        >
+          💬 {t("nav.support")}
+        </button>
       </div>
 
       {error && <div className="status-message error" role="alert">{error}</div>}
@@ -814,17 +825,87 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                 {myOrders.slice(0, 5).map((order) => {
                   const status = (order.status || "pending").toLowerCase();
                   const canCancel = status === "pending" || status === "accepted";
-                  const itemCount = order.items?.length || 0;
+                  const items = Array.isArray(order.items) ? order.items : [];
+                  const itemCount = items.length;
+                  const isExpanded = expandedOrderId === order.id;
+                  const toggleOrderDetails = () =>
+                    setExpandedOrderId((prev) => (prev === order.id ? null : order.id));
+                  const previewItems = items
+                    .slice(0, 3)
+                    .map((it) => `${getLocalizedName(it, lang)} × ${it.quantity} ${it.unit || ""}`.trim())
+                    .join(", ");
+
                   return (
-                    <article key={order.id} className="order-card order-card-stack">
-                      <div>
-                        <div className="order-title">{t("orders.orderNumber", { id: order.id })} · {order.mode}</div>
-                        <div className="order-meta">
-                          {itemCount === 1
-                            ? t("orders.itemSingle", { count: itemCount })
-                            : t("orders.itemPlural", { count: itemCount })}{" "}
-                          · {formatINR(order.total_amount)}
-                        </div>
+                    <article
+                      key={order.id}
+                      className={`order-card order-card-stack${isExpanded ? " expanded" : ""}`}
+                    >
+                      <div style={{ width: "100%" }}>
+                        <button
+                          type="button"
+                          className="recent-order-toggle"
+                          aria-expanded={isExpanded}
+                          onClick={toggleOrderDetails}
+                        >
+                          <div className="recent-order-toggle-main">
+                            <div className="order-title">
+                              {t("orders.orderNumber", { id: order.id })} · {order.mode}
+                            </div>
+                            <div className="order-meta">
+                              {itemCount === 1
+                                ? t("orders.itemSingle", { count: itemCount })
+                                : t("orders.itemPlural", { count: itemCount })}{" "}
+                              · {formatINR(order.total_amount)}
+                              {previewItems ? ` — ${previewItems}${items.length > 3 ? "…" : ""}` : ""}
+                            </div>
+                          </div>
+                          <span className="ghost chat-speak-btn recent-order-chevron">
+                            {isExpanded ? `▲ ${t("orders.hideItems")}` : `▼ ${t("orders.viewItems")}`}
+                          </span>
+                        </button>
+
+                        {isExpanded && (
+                          <div className="recent-order-items-box">
+                            <div className="recent-order-items-header">
+                              <strong>{t("orders.orderedItems")}</strong>
+                              {order.vendor_name && (
+                                <span className="small-note">
+                                  {t("orders.vendorLabel")}: {order.vendor_name}
+                                </span>
+                              )}
+                            </div>
+                            {items.length > 0 ? (
+                              <ul className="recent-order-items-list">
+                                {items.map((item, idx) => {
+                                  const qty = Number(item.quantity || 0);
+                                  const unitPrice = Number(item.unit_price || 0);
+                                  const lineTotal = qty * unitPrice;
+                                  return (
+                                    <li key={item.id ?? `${order.id}-${idx}`} className="recent-order-item-row">
+                                      <span>
+                                        <strong>{getLocalizedName(item, lang)}</strong>{" "}
+                                        <span className="small-note">
+                                          ({qty} {item.unit || ""} × {formatINR(unitPrice)})
+                                        </span>
+                                      </span>
+                                      <strong>{formatINR(lineTotal)}</strong>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            ) : (
+                              <p className="small-note" style={{ margin: "6px 0 0" }}>
+                                {t("orders.itemPlural", { count: 0 })}
+                              </p>
+                            )}
+                            {order.tracking_note && (
+                              <p className="small-note" style={{ margin: "6px 0 0" }}>
+                                {order.tracking_note}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
                         <div className="order-actions" style={{ marginTop: "6px" }}>
                           {order.delivery_stage && (
                             <span className="status-pill">{t(`tracking.stage.${order.delivery_stage}`)}</span>
@@ -990,6 +1071,8 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
             </button>
           </form>
         </section>
+      ) : activeMode === "support" ? (
+        <SupportFeedbackPanel pageContext="customer-ordering" />
       ) : (
         <div className="grid-2">
           <section className="card" aria-labelledby="smart-list-heading">

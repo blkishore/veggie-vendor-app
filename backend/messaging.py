@@ -175,7 +175,10 @@ def _send_whatsapp_cloud_message(
         }
 
     res = httpx.post(url, headers=headers, json=payload, timeout=6.0)
-    return 200 <= res.status_code < 300
+    if not (200 <= res.status_code < 300):
+        logger.warning("WhatsApp Cloud API send failed (%s) to %s: %s", res.status_code, to_digits, res.text[:300])
+        return False
+    return True
 
 
 def send_whatsapp_text_reply(phone_digits: str, message_text: str) -> bool:
@@ -196,7 +199,10 @@ def send_whatsapp_text_reply(phone_digits: str, message_text: str) -> bool:
         },
         timeout=6.0,
     )
-    return 200 <= res.status_code < 300
+    if not (200 <= res.status_code < 300):
+        logger.warning("WhatsApp Cloud API reply failed (%s) to %s: %s", res.status_code, clean_digits, res.text[:300])
+        return False
+    return True
 
 
 def _send_twilio_message(phone_e164: str, message_text: str) -> bool:

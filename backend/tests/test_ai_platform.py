@@ -219,3 +219,78 @@ def test_alembic_and_fastapi_agent_service_mcp_scheduler_and_etl(app, seeded, tm
         writer.writerow([1, 1, "2026-11-21", 12, 20, 10, 30])
     etl_res = run_pure_python_etl(str(csv_path), str(out_json))
     assert etl_res["records_written"] == 1
+
+
+def test_vendor_chat_auto_update_daily_stock_and_category(app, client, seeded):
+    vendor_headers = _login(client, "9000000000", "vendorpass")
+    vid = seeded["vendor_id"]
+    today_iso = date.today().isoformat()
+
+    resp = client.post(
+        f"/api/vendors/{vid}/chat-catalog",
+        headers=vendor_headers,
+        json={
+            "message": "thakali 10 kilo, urulakelangu 10kilo",
+            "apply": True,
+            "date": today_iso,
+        },
+    )
+    assert resp.status_code == 201
+    data = resp.get_json()
+    assert data["applied_count"] == 2
+    by_name = {it["product_name"]: it for it in data["items"]}
+    assert "Tomato" in by_name
+    assert "Potato" in by_name
+    assert by_name["Tomato"]["stock"] == 10.0
+    assert by_name["Tomato"]["category"] == "vegetable"
+    assert by_name["Potato"]["stock"] == 10.0
+    assert by_name["Potato"]["category"] == "vegetable"
+
+    with app.app_context():
+        stock_rows = DailyStock.query.filter_by(vendor_id=vid, stock_date=date.today()).all()
+        assert len(stock_rows) >= 2
+        qty_by_name = {row.product.name: row.purchased_qty for row in stock_rows if row.product}
+        assert qty_by_name["Tomato"] == 10.0
+        assert qty_by_name["Potato"] == 10.0
+
+
+def test_support_feedback_for_vendor_and_customer(client, seeded):
+    vendor_headers = _login(client, "9000000000", "vendorpass")
+    customer_headers = _login(client, "9000000001", "buyerpass")
+
+    r_vendor = client.post(
+        "/api/support/feedback",
+        headers=vendor_headers,
+        json={
+            "category": "performance",
+            "rating": 5,
+            "subject": "Fast billing",
+            "message": "The voice stock update works smoothly on mobile.",
+        },
+    )
+    assert r_vendor.status_code == 201
+    v_ticket = r_vendor.get_json()["ticket"]
+    assert v_ticket["role"] == "vendor"
+    assert v_ticket["category"] == "performance"
+    assert v_ticket["rating"] == 5
+
+    r_cust = client.post(
+        "/api/support/feedback",
+        headers=customer_headers,
+        json={
+            "category": "suggestion",
+            "rating": 4,
+            "message": "Please keep live delivery alerts on WhatsApp.",
+        },
+    )
+    assert r_cust.status_code == 201
+    c_ticket = r_cust.get_json()["ticket"]
+    assert c_ticket["role"] == "customer"
+
+    # Scoped GET returns only the signed-in user's own submissions
+    v_list = client.get("/api/support/feedback", headers=vendor_headers).get_json()["items"]
+    c_list = client.get("/api/support/feedback", headers=customer_headers).get_json()["items"]
+    assert len(v_list) == 1
+    assert v_list[0]["id"] == v_ticket["id"]
+    assert len(c_list) == 1
+    assert c_list[0]["id"] == c_ticket["id"]

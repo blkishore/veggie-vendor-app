@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, formatINR } from "../api.js";
 import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.jsx";
+import VendorCatalogChatCard from "../components/VendorCatalogChatCard.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import { compressImageFile } from "../utils/imageCompress.js";
-import { startVoiceCapture } from "../utils/voice.js";
 
 const NEW_PRODUCT_VALUE = "__new__";
 
@@ -19,10 +19,11 @@ const initialForm = {
   image_url: "",
 };
 
-export default function VendorProducts({ vendorId }) {
+export default function VendorProducts({ vendorId, onCatalogUpdated }) {
   const { lang, t } = useLanguage();
   const [catalog, setCatalog] = useState([]);
   const [products, setProducts] = useState([]);
+  const [categoryFilter, setCategoryFilter] = useState("all");
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -30,16 +31,6 @@ export default function VendorProducts({ vendorId }) {
   const [togglingId, setTogglingId] = useState(null);
   const [form, setForm] = useState(initialForm);
   const [selectedFile, setSelectedFile] = useState(null);
-
-  // Chat & Voice Quick-Add state
-  const [chatInput, setChatInput] = useState("");
-  const [chatListening, setChatListening] = useState(false);
-  const [chatTranscribing, setChatTranscribing] = useState(false);
-  const [chatParsing, setChatParsing] = useState(false);
-  const [chatApplying, setChatApplying] = useState(false);
-  const [chatMessages, setChatMessages] = useState([]);
-  const [pendingChatItems, setPendingChatItems] = useState([]);
-  const chatRecorderRef = useRef(null);
   const speech = useSpeechSettings(lang);
 
   // Gemini Vision snap state
@@ -96,83 +87,6 @@ export default function VendorProducts({ vendorId }) {
   function resetForm() {
     setForm(initialForm);
     setSelectedFile(null);
-  }
-
-  async function submitChatText(rawText) {
-    const msg = (rawText ?? chatInput).trim();
-    if (!msg) return;
-    setError(null);
-    setNotice(null);
-    setChatParsing(true);
-    setChatMessages((prev) => [...prev, { role: "user", text: msg }]);
-    if (!rawText) setChatInput("");
-    try {
-      const res = await api.vendorChatCatalog(vendorId, { message: msg, apply: false });
-      setChatMessages((prev) => [
-        ...prev,
-        { role: "assistant", text: res.reply, items: res.items || [] },
-      ]);
-      setPendingChatItems(res.items || []);
-      if (speech.autoSpeak && res.reply) {
-        speech.speak(res.reply);
-      }
-    } catch (chatError) {
-      setError(chatError.message);
-    } finally {
-      setChatParsing(false);
-    }
-  }
-
-  function handleChatVoice() {
-    if (chatListening && chatRecorderRef.current) {
-      chatRecorderRef.current.stop();
-      return;
-    }
-    setError(null);
-    chatRecorderRef.current = startVoiceCapture({
-      lang,
-      transcribeFn: api.transcribeVoice,
-      onStart: () => setChatListening(true),
-      onTranscribing: (flag) => setChatTranscribing(flag),
-      onEnd: () => {
-        setChatListening(false);
-        setChatTranscribing(false);
-        chatRecorderRef.current = null;
-      },
-      onError: (msg) => setError(msg),
-      onTranscript: (transcript) => {
-        const nextText = chatInput ? `${chatInput}, ${transcript}` : transcript;
-        setChatInput(nextText);
-        submitChatText(nextText);
-      },
-    });
-  }
-
-  async function handleApplyChatItems() {
-    if (pendingChatItems.length === 0) return;
-    setError(null);
-    setNotice(null);
-    setChatApplying(true);
-    try {
-      const res = await api.vendorChatCatalog(vendorId, {
-        items: pendingChatItems,
-        apply: true,
-      });
-      setPendingChatItems([]);
-      setChatMessages((prev) => [
-        ...prev,
-        { role: "assistant", text: res.reply },
-      ]);
-      if (speech.autoSpeak && res.reply) {
-        speech.speak(res.reply);
-      }
-      setNotice(res.reply);
-      await load();
-    } catch (applyError) {
-      setError(applyError.message);
-    } finally {
-      setChatApplying(false);
-    }
   }
 
   async function handleVisionScanPick(event) {
@@ -331,154 +245,18 @@ export default function VendorProducts({ vendorId }) {
       {error && <div className="status-message error" role="alert">{error}</div>}
       {notice && <div className="status-message success" role="status">{notice}</div>}
 
-      <section className="card" aria-labelledby="vendor-chat-heading">
-        <h4 id="vendor-chat-heading">💬 {t("chat.vendorTitle")}</h4>
-        <p className="helper-text">{t("chat.vendorSub")}</p>
-        <SpeechControls speech={speech} t={t} />
-
-        {chatMessages.length > 0 && (
-          <div className="chat-thread" aria-live="polite">
-            {chatMessages.map((msg, idx) => (
-              <div key={idx} className={`chat-bubble ${msg.role}`}>
-                <div className="chat-bubble-row">
-                  <div>{msg.text}</div>
-                  {msg.role === "assistant" && msg.text && (
-                    <button
-                      type="button"
-                      className="ghost chat-speak-btn"
-                      aria-label={t("chat.speakReply")}
-                      onClick={() => speech.speak(msg.text)}
-                    >
-                      🔊 {t("chat.speakReply")}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {pendingChatItems.length > 0 && (
-          <div className="chat-items-preview" style={{ marginBottom: "14px" }}>
-            {pendingChatItems.map((it, idx) => {
-              const action = it.action || "upsert";
-              const badgeClass =
-                action === "pause"
-                  ? "cancelled"
-                  : action === "resume" || !it.is_new_product
-                    ? "confirmed"
-                    : "pending";
-              const badgeLabel =
-                action === "pause"
-                  ? t("chat.actionPause")
-                  : action === "resume"
-                    ? t("chat.actionResume")
-                    : it.is_new_product
-                      ? t("chat.newBadge")
-                      : t("chat.existingBadge");
-              return (
-                <div key={`${it.name}-${idx}`} className="chat-item-row">
-                  <div style={{ flex: "1 1 180px" }}>
-                    <div className="product-name">{getLocalizedName(it, lang)}</div>
-                    <span className={`status-pill ${badgeClass}`}>
-                      {badgeLabel}
-                    </span>
-                  </div>
-                  {action !== "pause" && (
-                    <div className="order-actions">
-                      <input
-                        aria-label={t("products.pricePerUnit")}
-                        className="form-control"
-                        style={{ width: "92px" }}
-                        type="number"
-                        min="0"
-                        step="0.5"
-                        placeholder="₹"
-                        value={it.price ?? ""}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPendingChatItems((prev) =>
-                            prev.map((row, i) => (i === idx ? { ...row, price: val === "" ? null : Number(val) } : row))
-                          );
-                        }}
-                      />
-                      <input
-                        aria-label={t("products.availableStock")}
-                        className="form-control"
-                        style={{ width: "86px" }}
-                        type="number"
-                        min="0"
-                        step="0.5"
-                        placeholder={it.unit || "kg"}
-                        value={it.stock ?? ""}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPendingChatItems((prev) =>
-                            prev.map((row, i) => (i === idx ? { ...row, stock: val === "" ? null : Number(val) } : row))
-                          );
-                        }}
-                      />
-                      <span className="small-note">{it.unit || "kg"}</span>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            <div className="button-row">
-              <button
-                type="button"
-                className="primary"
-                disabled={chatApplying}
-                onClick={handleApplyChatItems}
-              >
-                {chatApplying
-                  ? t("chat.addingAll")
-                  : pendingChatItems.some((it) => it.action === "pause" || it.action === "resume")
-                    ? t("chat.applyActions")
-                    : t("chat.addAllCatalog")}
-              </button>
-              <button
-                type="button"
-                className="ghost"
-                disabled={chatApplying}
-                onClick={() => setPendingChatItems([])}
-              >
-                {t("common.clear")}
-              </button>
-            </div>
-          </div>
-        )}
-
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitChatText();
-          }}
-          className="gallery-form"
-        >
-          <input
-            aria-label={t("chat.vendorTitle")}
-            placeholder={t("chat.vendorPlaceholder")}
-            value={chatInput}
-            onChange={(event) => setChatInput(event.target.value)}
-          />
-          <button className="primary" type="submit" disabled={chatParsing || chatTranscribing || !chatInput.trim()}>
-            {chatParsing ? t("chat.sending") : t("chat.send")}
-          </button>
-          <button
-            className="ghost"
-            type="button"
-            disabled={chatParsing || chatTranscribing}
-            onClick={handleChatVoice}
-          >
-            🎤 {chatTranscribing
-              ? t("chat.transcribing")
-              : chatListening
-                ? t("chat.stopListening")
-                : t("customer.speakList")}
-          </button>
-        </form>
-      </section>
+      <VendorCatalogChatCard
+        vendorId={vendorId}
+        onApplied={async () => {
+          await load();
+          if (onCatalogUpdated) await onCatalogUpdated();
+        }}
+        onCategoryDetected={(cat) => {
+          if (categoryFilter !== "all" && cat && categoryFilter !== cat) {
+            setCategoryFilter(cat);
+          }
+        }}
+      />
 
       <section className="card" aria-labelledby="vendor-vision-heading">
         <div className="section-header" style={{ marginBottom: "8px" }}>
@@ -817,60 +595,107 @@ export default function VendorProducts({ vendorId }) {
               : t("products.countPlural", { count: catalog.length })}
           </span>
         </div>
-        {loading ? (
+        {catalog.length > 0 && (() => {
+          const categories = Array.from(
+            new Set(catalog.map((item) => item.category || "vegetable"))
+          );
+          const categoryLabel = (cat) => {
+            const k = `products.cat.${cat}`;
+            return t(k) === k ? cat : t(k);
+          };
+          const filteredCatalog =
+            categoryFilter === "all"
+              ? catalog
+              : catalog.filter((item) => (item.category || "vegetable") === categoryFilter);
+          return (
+            <>
+              <div className="mode-tabs" role="tablist" aria-label={t("products.categoryAll")} style={{ marginBottom: "12px" }}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={categoryFilter === "all"}
+                  className={`mode-tab${categoryFilter === "all" ? " active" : ""}`}
+                  onClick={() => setCategoryFilter("all")}
+                >
+                  {t("products.categoryAll")} ({catalog.length})
+                </button>
+                {categories.map((cat) => {
+                  const count = catalog.filter((it) => (it.category || "vegetable") === cat).length;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="tab"
+                      aria-selected={categoryFilter === cat}
+                      className={`mode-tab${categoryFilter === cat ? " active" : ""}`}
+                      onClick={() => setCategoryFilter(cat)}
+                    >
+                      {categoryLabel(cat)} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="product-grid">
+                {filteredCatalog.map((item) => {
+                  const unit = unitById.get(item.product_id) || item.unit || "unit";
+                  const cat = item.category || "vegetable";
+                  return (
+                    <article key={item.id} className="product-card">
+                      {item.image_url && (
+                        <img
+                          className="product-thumb"
+                          src={api.resolveAssetUrl(item.image_url)}
+                          alt={getLocalizedName(item, lang)}
+                          loading="lazy"
+                        />
+                      )}
+                      <div>
+                        <div className="product-name">{getLocalizedName(item, lang)}</div>
+                        <div className="order-meta">
+                          {t("products.perUnit", { price: formatINR(item.price), unit })}
+                        </div>
+                      </div>
+                      <div className="quantity-controls">
+                        <span className="small-note">{t("products.stockValue", { stock: item.stock ?? 0 })}</span>
+                        <div className="order-actions">
+                          <span className="status-pill">{categoryLabel(cat)}</span>
+                          <span className={`status-pill${item.available ? " confirmed" : " cancelled"}`}>
+                            {item.available ? t("products.available") : t("products.unavailable")}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="button-row">
+                        <button
+                          className="ghost"
+                          type="button"
+                          onClick={() => startEdit(item)}
+                        >
+                          {t("common.edit")}
+                        </button>
+                        <button
+                          className="ghost"
+                          type="button"
+                          disabled={togglingId === item.id}
+                          onClick={() => toggleAvailability(item)}
+                        >
+                          {item.available ? t("products.pause") : t("products.resume")}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          );
+        })()}
+        {loading && (
           <div className="loading-state" role="status">
             <span className="loading-spinner" aria-hidden="true" />
             {t("products.loading")}
           </div>
-        ) : catalog.length === 0 ? (
+        )}
+        {!loading && catalog.length === 0 && (
           <p className="empty-state">{t("products.empty")}</p>
-        ) : (
-          <div className="product-grid">
-            {catalog.map((item) => {
-              const unit = unitById.get(item.product_id) || item.unit || "unit";
-              return (
-                <article key={item.id} className="product-card">
-                  {item.image_url && (
-                    <img
-                      className="product-thumb"
-                      src={api.resolveAssetUrl(item.image_url)}
-                      alt={getLocalizedName(item, lang)}
-                      loading="lazy"
-                    />
-                  )}
-                  <div>
-                    <div className="product-name">{getLocalizedName(item, lang)}</div>
-                    <div className="order-meta">
-                      {t("products.perUnit", { price: formatINR(item.price), unit })}
-                    </div>
-                  </div>
-                  <div className="quantity-controls">
-                    <span className="small-note">{t("products.stockValue", { stock: item.stock ?? 0 })}</span>
-                    <span className={`status-pill${item.available ? " confirmed" : " cancelled"}`}>
-                      {item.available ? t("products.available") : t("products.unavailable")}
-                    </span>
-                  </div>
-                  <div className="button-row">
-                    <button
-                      className="ghost"
-                      type="button"
-                      onClick={() => startEdit(item)}
-                    >
-                      {t("common.edit")}
-                    </button>
-                    <button
-                      className="ghost"
-                      type="button"
-                      disabled={togglingId === item.id}
-                      onClick={() => toggleAvailability(item)}
-                    >
-                      {item.available ? t("products.pause") : t("products.resume")}
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
         )}
       </section>
     </div>

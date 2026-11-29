@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, formatINR } from "../api.js";
+import VendorCatalogChatCard from "../components/VendorCatalogChatCard.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import {
   enqueueStockEntry,
@@ -211,6 +212,13 @@ export default function VendorOverview({
 
   return (
     <div>
+      <VendorCatalogChatCard
+        compact
+        vendorId={vendorId}
+        stockDate={today}
+        onApplied={onRefresh}
+      />
+
       <section className="card" aria-labelledby="daily-summary-heading">
         <div className="section-header">
           <div>

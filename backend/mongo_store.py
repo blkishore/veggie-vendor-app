@@ -261,6 +261,15 @@ def update_vendor(vendor_id: int, updates: dict[str, Any]) -> dict[str, Any] | N
     )
 
 
+def update_user_password(user_id: int, password_hash: str) -> dict[str, Any] | None:
+    """Update a user's hashed password in MongoDB and return the updated document."""
+    return _get_db().users.find_one_and_update(
+        {"id": int(user_id)},
+        {"$set": {"password_hash": password_hash}},
+        return_document=ReturnDocument.AFTER,
+    )
+
+
 def sync_from_sql_records(users: list[Any], vendors: list[Any], buyers: list[Any]) -> dict[str, int]:
     """Idempotently seed/sync existing SQL users, vendors, and buyers into MongoDB."""
     mdb = _get_db()

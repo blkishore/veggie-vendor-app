@@ -9,6 +9,7 @@ import VendorPage from "./pages/VendorPage.jsx";
 import CustomerApp from "./pages/CustomerApp.jsx";
 import CustomerPage from "./pages/CustomerPage.jsx";
 import TrackOrderPage from "./pages/TrackOrderPage.jsx";
+import SupportPage from "./pages/SupportPage.jsx";
 import "./index.css";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
@@ -27,6 +28,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
             <Route path="products" element={<VendorPage activeTab="products" />} />
             <Route path="gallery" element={<VendorPage activeTab="gallery" />} />
             <Route path="settings" element={<VendorPage activeTab="settings" />} />
+            <Route path="support" element={<VendorPage activeTab="support" />} />
             <Route path="*" element={<Navigate to="overview" replace />} />
           </Route>
           <Route path="/customer/*" element={<CustomerApp />}>
@@ -35,6 +37,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
             <Route path="*" element={<Navigate to="main" replace />} />
           </Route>
           <Route path="/track/:trackingCode" element={<TrackOrderPage />} />
+          <Route path="/support" element={<SupportPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

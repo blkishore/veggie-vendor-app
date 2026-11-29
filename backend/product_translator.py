@@ -13,7 +13,7 @@ _PRODUCE_LEXICON: list[tuple[str, str, str, str, str, str]] = [
     ("Tomato", "தக்காளி", "टमाटर", "kg", "vegetable", "thakkali,thakkaali,thakali,takali,tamatar,tamaatar,tomato,tomatoe,nattu thakkali,bangalore thakkali"),
     ("Onion", "வெங்காயம்", "प्याज", "kg", "vegetable", "vengayam,vengaayam,chinna vengayam,periya vengayam,ulli,pyaz,pyaaz,kanda,onion"),
     ("Small Onion", "சின்ன வெங்காயம்", "छोटा प्याज", "kg", "vegetable", "chinna vengayam,sambar vengayam,shallots,shallot,small onion,madras onion"),
-    ("Potato", "உருளைக்கிழங்கு", "आलू", "kg", "vegetable", "urulaikizhangu,urulai,urulakkizhangu,aloo,alu,batata,potato"),
+    ("Potato", "உருளைக்கிழங்கு", "आलू", "kg", "vegetable", "urulaikizhangu,urulakelangu,urulaikelangu,urulakilangu,urulaikilangu,urulakizhangu,urulai,urulakkizhangu,aloo,alu,batata,potato"),
     ("Brinjal", "கத்தரிக்காய்", "बैंगन", "kg", "vegetable", "kathirikai,kathirikkai,kaththirikkai,vankaya,baingan,eggplant,brinjal"),
     ("Carrot", "கேரட்", "गाजर", "kg", "vegetable", "carrot,carat,kerat,gajar,gaajar"),
     ("Ladies Finger", "வெண்டைக்காய்", "भिंडी", "kg", "vegetable", "vendakkai,vendakai,vendakkaai,bendakaya,bhindi,okra,lady finger,ladies finger"),

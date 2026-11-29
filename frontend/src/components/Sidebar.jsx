@@ -6,6 +6,7 @@ const items = [
   ["products", "nav.products"],
   ["gallery", "nav.gallery"],
   ["settings", "nav.settings"],
+  ["support", "nav.support"],
 ];
 
 export default function Sidebar({ activeTab, onNavigate }) {

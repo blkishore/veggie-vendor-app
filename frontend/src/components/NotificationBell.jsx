@@ -42,8 +42,17 @@ export default function NotificationBell() {
         setOpen(false);
       }
     }
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
     document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, [open, refreshMessages]);
 
   return (
@@ -61,20 +70,30 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <section className="notif-popover" aria-label={t("messages.inboxTitle")}>
-          <div className="notif-popover-header">
-            <strong>{t("messages.inboxTitle")}</strong>
-            <div className="order-actions">
-              <button type="button" className="ghost chat-speak-btn" onClick={refreshMessages}>
-                {t("common.refresh")}
-              </button>
-              {unreadCount > 0 && (
-                <button type="button" className="ghost chat-speak-btn" onClick={markAllMessagesRead}>
-                  {t("messages.markAllRead")}
+        <>
+          <div className="notif-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
+          <section className="notif-popover" role="dialog" aria-label={t("messages.inboxTitle")}>
+            <div className="notif-popover-header">
+              <strong>{t("messages.inboxTitle")}</strong>
+              <div className="notif-popover-actions">
+                <button type="button" className="ghost chat-speak-btn" onClick={refreshMessages}>
+                  {t("common.refresh")}
                 </button>
-              )}
+                {unreadCount > 0 && (
+                  <button type="button" className="ghost chat-speak-btn" onClick={markAllMessagesRead}>
+                    {t("messages.markAllRead")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ghost chat-speak-btn"
+                  aria-label={t("common.close")}
+                  onClick={() => setOpen(false)}
+                >
+                  ✕
+                </button>
+              </div>
             </div>
-          </div>
 
           <div className="notif-list">
             {messages.length === 0 ? (
@@ -177,6 +196,7 @@ export default function NotificationBell() {
             </div>
           </div>
         </section>
+        </>
       )}
     </div>
   );

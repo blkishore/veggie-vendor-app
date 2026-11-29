@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { api } from "../api.js";
+import PasswordInput from "../components/PasswordInput.jsx";
 import { useLanguage } from "../context/LanguageContext.jsx";
 
 export default function AuthPage({ onLogin }) {
   const { t } = useLanguage();
-  const [mode, setMode] = useState("login");
+  const [mode, setMode] = useState("login"); // login | register | reset
   const [form, setForm] = useState({
     name: "",
     store_name: "",
@@ -12,13 +13,24 @@ export default function AuthPage({ onLogin }) {
     password: "",
     role: "vendor",
   });
+  const [resetForm, setResetForm] = useState({
+    phone: "",
+    step: "request", // request | confirm
+    otpDelivered: false,
+    otp: "",
+    accountName: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
     if (submitting) return;
     setError(null);
+    setNotice(null);
     setSubmitting(true);
 
     try {
@@ -44,12 +56,91 @@ export default function AuthPage({ onLogin }) {
     }
   }
 
+  async function submitReset(event) {
+    event.preventDefault();
+    if (submitting) return;
+    setError(null);
+    setNotice(null);
+
+    if (resetForm.step === "request") {
+      const phone = resetForm.phone.trim();
+      if (!phone) return;
+      setSubmitting(true);
+      try {
+        const res = await api.requestPasswordReset(phone);
+        setResetForm((prev) => ({
+          ...prev,
+          step: "confirm",
+          otpDelivered: Boolean(res?.otp_delivered),
+          otp: "",
+          accountName: "",
+          newPassword: "",
+          confirmPassword: "",
+        }));
+        setNotice(res?.otp_delivered ? t("auth.resetOtpHint") : t("auth.resetNameHint"));
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (resetForm.newPassword.length < 4) {
+      setError(t("auth.passwordTooShort"));
+      return;
+    }
+    if (resetForm.newPassword !== resetForm.confirmPassword) {
+      setError(t("auth.passwordMismatch"));
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.confirmPasswordReset({
+        phone: resetForm.phone.trim(),
+        new_password: resetForm.newPassword,
+        ...(resetForm.otp.trim() ? { otp: resetForm.otp.trim() } : {}),
+        ...(resetForm.accountName.trim() ? { account_name: resetForm.accountName.trim() } : {}),
+      });
+      setForm((prev) => ({ ...prev, phone: resetForm.phone.trim(), password: "" }));
+      setResetForm({
+        phone: "",
+        step: "request",
+        otpDelivered: false,
+        otp: "",
+        accountName: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+      setMode("login");
+      setNotice(t("auth.resetSuccess"));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   function changeMode(nextMode) {
     setError(null);
+    setNotice(null);
+    if (nextMode === "reset") {
+      setResetForm({
+        phone: form.phone.trim(),
+        step: "request",
+        otpDelivered: false,
+        otp: "",
+        accountName: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+    }
     setMode(nextMode);
   }
 
   const isRegistering = mode === "register";
+  const isResetting = mode === "reset";
 
   return (
     <div className="auth-layout">
@@ -66,8 +157,20 @@ export default function AuthPage({ onLogin }) {
 
       <section className="auth-card" aria-labelledby="auth-heading">
         <div className="auth-heading">
-          <h2 id="auth-heading">{isRegistering ? t("auth.createTitle") : t("auth.welcomeTitle")}</h2>
-          <p>{isRegistering ? t("auth.createDesc") : t("auth.welcomeDesc")}</p>
+          <h2 id="auth-heading">
+            {isResetting
+              ? t("auth.resetTitle")
+              : isRegistering
+                ? t("auth.createTitle")
+                : t("auth.welcomeTitle")}
+          </h2>
+          <p>
+            {isResetting
+              ? t("auth.resetDesc")
+              : isRegistering
+                ? t("auth.createDesc")
+                : t("auth.welcomeDesc")}
+          </p>
         </div>
 
         {error && (
@@ -75,107 +178,230 @@ export default function AuthPage({ onLogin }) {
             <span>{error}</span>
           </div>
         )}
+        {notice && (
+          <div className="status-message success" role="status">
+            <span>{notice}</span>
+          </div>
+        )}
 
-        <form onSubmit={submit} aria-busy={submitting}>
-          {isRegistering && (
+        {isResetting ? (
+          <form onSubmit={submitReset} aria-busy={submitting}>
             <div className="field-row">
               <div className="field">
-                <label htmlFor="account-name">{t("auth.yourName")}</label>
+                <label htmlFor="reset-phone">{t("auth.phone")}</label>
                 <input
-                  id="account-name"
-                  autoComplete="name"
-                  value={form.name}
-                  onChange={(event) => setForm({ ...form, name: event.target.value })}
-                  placeholder={t("auth.yourNamePlaceholder")}
+                  id="reset-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  value={resetForm.phone}
+                  onChange={(event) => setResetForm({ ...resetForm, phone: event.target.value })}
+                  placeholder={t("auth.phonePlaceholder")}
+                  disabled={resetForm.step === "confirm"}
                   required
                 />
               </div>
             </div>
-          )}
 
-          <div className="field-row">
-            <div className="field">
-              <label htmlFor="account-phone">{t("auth.phone")}</label>
-              <input
-                id="account-phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                value={form.phone}
-                onChange={(event) => setForm({ ...form, phone: event.target.value })}
-                placeholder={t("auth.phonePlaceholder")}
-                required
-              />
-            </div>
-          </div>
+            {resetForm.step === "confirm" && (
+              <>
+                {resetForm.otpDelivered ? (
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="reset-otp">{t("auth.resetOtpLabel")}</label>
+                      <input
+                        id="reset-otp"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        value={resetForm.otp}
+                        onChange={(event) => setResetForm({ ...resetForm, otp: event.target.value })}
+                        placeholder="123456"
+                        required
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="reset-account-name">{t("auth.resetNameLabel")}</label>
+                      <input
+                        id="reset-account-name"
+                        type="text"
+                        autoComplete="name"
+                        value={resetForm.accountName}
+                        onChange={(event) => setResetForm({ ...resetForm, accountName: event.target.value })}
+                        placeholder={t("auth.yourNamePlaceholder")}
+                        required
+                      />
+                    </div>
+                  </div>
+                )}
 
-          <div className="field-row">
-            <div className="field">
-              <label htmlFor="account-password">{t("auth.password")}</label>
-              <input
-                id="account-password"
-                type="password"
-                autoComplete={isRegistering ? "new-password" : "current-password"}
-                value={form.password}
-                onChange={(event) => setForm({ ...form, password: event.target.value })}
-                required
-              />
-            </div>
-          </div>
-
-          {isRegistering && (
-            <>
-              <div className="field-row">
-                <div className="field">
-                  <label htmlFor="account-role">{t("auth.roleLabel")}</label>
-                  <select
-                    id="account-role"
-                    value={form.role}
-                    onChange={(event) => setForm({ ...form, role: event.target.value })}
-                  >
-                    <option value="vendor">{t("auth.roleVendor")}</option>
-                    <option value="customer">{t("auth.roleCustomer")}</option>
-                  </select>
-                </div>
-              </div>
-              {form.role === "vendor" && (
                 <div className="field-row">
                   <div className="field">
-                    <label htmlFor="store-name">
-                      {t("auth.storeName")} <span className="small-note">({t("common.optional")})</span>
-                    </label>
-                    <input
-                      id="store-name"
-                      autoComplete="organization"
-                      value={form.store_name}
-                      onChange={(event) => setForm({ ...form, store_name: event.target.value })}
-                      placeholder={t("auth.storeNamePlaceholder")}
+                    <label htmlFor="reset-new-password">{t("auth.newPassword")}</label>
+                    <PasswordInput
+                      id="reset-new-password"
+                      autoComplete="new-password"
+                      value={resetForm.newPassword}
+                      onChange={(event) => setResetForm({ ...resetForm, newPassword: event.target.value })}
+                      minLength={4}
+                      required
                     />
                   </div>
                 </div>
-              )}
-            </>
-          )}
 
-          <button className="primary" type="submit" disabled={submitting}>
-            {submitting
-              ? t("common.pleaseWait")
-              : isRegistering
-                ? t("auth.createAccount")
-                : t("auth.signIn")}
-          </button>
-        </form>
+                <div className="field-row">
+                  <div className="field">
+                    <label htmlFor="reset-confirm-password">{t("auth.confirmPassword")}</label>
+                    <PasswordInput
+                      id="reset-confirm-password"
+                      autoComplete="new-password"
+                      value={resetForm.confirmPassword}
+                      onChange={(event) => setResetForm({ ...resetForm, confirmPassword: event.target.value })}
+                      minLength={4}
+                      required
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            <button className="primary" type="submit" disabled={submitting}>
+              {submitting
+                ? t("common.pleaseWait")
+                : resetForm.step === "request"
+                  ? t("auth.sendResetCode")
+                  : t("auth.resetSubmit")}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={submit} aria-busy={submitting}>
+            {isRegistering && (
+              <div className="field-row">
+                <div className="field">
+                  <label htmlFor="account-name">{t("auth.yourName")}</label>
+                  <input
+                    id="account-name"
+                    autoComplete="name"
+                    value={form.name}
+                    onChange={(event) => setForm({ ...form, name: event.target.value })}
+                    placeholder={t("auth.yourNamePlaceholder")}
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="account-phone">{t("auth.phone")}</label>
+                <input
+                  id="account-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  value={form.phone}
+                  onChange={(event) => setForm({ ...form, phone: event.target.value })}
+                  placeholder={t("auth.phonePlaceholder")}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="field-row">
+              <div className="field">
+                <div className="password-label-row">
+                  <label htmlFor="account-password">{t("auth.password")}</label>
+                  {!isRegistering && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => changeMode("reset")}
+                      disabled={submitting}
+                    >
+                      {t("auth.forgotPassword")}
+                    </button>
+                  )}
+                </div>
+                <PasswordInput
+                  id="account-password"
+                  autoComplete={isRegistering ? "new-password" : "current-password"}
+                  value={form.password}
+                  onChange={(event) => setForm({ ...form, password: event.target.value })}
+                  required
+                />
+              </div>
+            </div>
+
+            {isRegistering && (
+              <>
+                <div className="field-row">
+                  <div className="field">
+                    <label htmlFor="account-role">{t("auth.roleLabel")}</label>
+                    <select
+                      id="account-role"
+                      value={form.role}
+                      onChange={(event) => setForm({ ...form, role: event.target.value })}
+                    >
+                      <option value="vendor">{t("auth.roleVendor")}</option>
+                      <option value="customer">{t("auth.roleCustomer")}</option>
+                    </select>
+                  </div>
+                </div>
+                {form.role === "vendor" && (
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="store-name">
+                        {t("auth.storeName")} <span className="small-note">({t("common.optional")})</span>
+                      </label>
+                      <input
+                        id="store-name"
+                        autoComplete="organization"
+                        value={form.store_name}
+                        onChange={(event) => setForm({ ...form, store_name: event.target.value })}
+                        placeholder={t("auth.storeNamePlaceholder")}
+                      />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            <button className="primary" type="submit" disabled={submitting}>
+              {submitting
+                ? t("common.pleaseWait")
+                : isRegistering
+                  ? t("auth.createAccount")
+                  : t("auth.signIn")}
+            </button>
+          </form>
+        )}
 
         <div className="auth-switch">
-          <span>{isRegistering ? t("auth.alreadyAccount") : t("auth.newUser")}</span>
-          <button
-            className="text-button"
-            type="button"
-            onClick={() => changeMode(isRegistering ? "login" : "register")}
-            disabled={submitting}
-          >
-            {isRegistering ? t("auth.signIn") : t("auth.createAccount")}
-          </button>
+          {isResetting ? (
+            <button
+              className="text-button"
+              type="button"
+              onClick={() => changeMode("login")}
+              disabled={submitting}
+            >
+              {t("auth.backToSignIn")}
+            </button>
+          ) : (
+            <>
+              <span>{isRegistering ? t("auth.alreadyAccount") : t("auth.newUser")}</span>
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => changeMode(isRegistering ? "login" : "register")}
+                disabled={submitting}
+              >
+                {isRegistering ? t("auth.signIn") : t("auth.createAccount")}
+              </button>
+            </>
+          )}
         </div>
       </section>
     </div>

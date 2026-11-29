@@ -21,7 +21,7 @@ import jwt
 from models import (
     db, User, Vendor, Buyer, Product, DailyStock, DemandRequest,
     Transaction, Order, OrderItem, OrderEvent, VendorProduct, VendorPhoto, KnowledgeChunk,
-    DeviceToken, NotificationMessage,
+    DeviceToken, NotificationMessage, PasswordResetCode, SupportFeedback,
 )
 from anomaly_detector import backtest_forecaster, detect_vendor_anomalies
 from chat_parser import parse_customer_order_message, parse_vendor_catalog_message
@@ -37,6 +37,7 @@ from messaging import (
     format_order_items_summary,
     get_brand_name,
     get_messaging_channels_status,
+    get_whatsapp_activate_url,
     send_whatsapp_text_reply,
     verify_whatsapp_webhook_signature,
 )
@@ -818,6 +819,173 @@ def auth_me():
     elif user.role == "customer" and user.buyer_profile:
         profile = user.buyer_profile.to_dict()
     return jsonify({"user": user.to_dict(), "profile": profile})
+
+
+def _find_account_for_phone(phone: str) -> User | None:
+    clean_phone = (phone or "").strip()
+    if not clean_phone:
+        return None
+    if mongo_store.is_enabled():
+        user_doc = mongo_store.get_user_by_phone(clean_phone)
+        if not user_doc:
+            return None
+        profile_doc = (
+            mongo_store.get_vendor_by_user_id(user_doc["id"])
+            if user_doc["role"] == "vendor"
+            else mongo_store.get_buyer_by_user_id(user_doc["id"])
+        )
+        return _sync_sql_user_mirror(user_doc, profile_doc)
+    return User.query.filter_by(phone=clean_phone).first()
+
+
+def _set_user_password(user: User, new_password: str) -> None:
+    new_hash = generate_password_hash(new_password)
+    user.password_hash = new_hash
+    db.session.commit()
+    if mongo_store.is_enabled():
+        mongo_store.update_user_password(user.id, new_hash)
+
+
+@app.post("/api/auth/reset-password/request")
+def request_password_reset():
+    """Start password reset by generating a 6-digit OTP and dispatching via Push/WhatsApp/SMS."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    phone = str(data.get("phone") or "").strip()
+    if not phone:
+        return jsonify({"error": "phone is required"}), 400
+
+    user = _find_account_for_phone(phone)
+    if user is None:
+        return jsonify({"error": "account_not_found", "message": "No account found with that phone number."}), 404
+
+    PasswordResetCode.query.filter_by(user_id=user.id, used=False).update({"used": True}, synchronize_session=False)
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    reset_row = PasswordResetCode(
+        user_id=user.id,
+        phone=user.phone,
+        code_hash=generate_password_hash(otp),
+        otp_delivered=False,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+    )
+    db.session.add(reset_row)
+    db.session.commit()
+
+    notify_res = _notify_user(
+        user.id,
+        role=user.role,
+        category="security",
+        title="Password reset OTP",
+        body=f"Your Veggie Vendor password reset code is {otp}. Valid for 10 minutes.",
+        metadata={"expires_in_minutes": 10},
+        phone=user.phone,
+    )
+    channels = (notify_res or {}).get("channels") or ["in_app"]
+    delivered_off_app = any(ch in {"fcm_push", "whatsapp_cloud", "twilio_sms"} for ch in channels)
+    if delivered_off_app:
+        reset_row.otp_delivered = True
+        db.session.commit()
+
+    return jsonify({
+        "sent": True,
+        "otp_delivered": delivered_off_app,
+        "channels": channels,
+        "expires_in_minutes": 10,
+    })
+
+
+@app.post("/api/auth/reset-password/confirm")
+def confirm_password_reset():
+    """Verify OTP (or registered account name when no off-app OTP channel delivered) and set new password."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    phone = str(data.get("phone") or "").strip()
+    new_password = str(data.get("new_password") or "")
+    otp = str(data.get("otp") or "").strip()
+    account_name = str(data.get("account_name") or "").strip().lower()
+
+    if not phone or not new_password:
+        return jsonify({"error": "phone and new_password are required"}), 400
+    if len(new_password) < 4:
+        return jsonify({"error": "password_too_short", "message": "Password must be at least 4 characters."}), 400
+
+    user = _find_account_for_phone(phone)
+    if user is None:
+        return jsonify({"error": "account_not_found", "message": "No account found with that phone number."}), 404
+
+    reset_row = (
+        PasswordResetCode.query.filter_by(user_id=user.id, used=False)
+        .order_by(PasswordResetCode.id.desc())
+        .first()
+    )
+    if reset_row is None:
+        return jsonify({"error": "reset_request_required", "message": "Request a password reset first."}), 400
+
+    expires_at = reset_row.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        reset_row.used = True
+        db.session.commit()
+        return jsonify({"error": "reset_code_expired", "message": "Reset code expired. Please request a new one."}), 400
+
+    if reset_row.attempts >= 5:
+        reset_row.used = True
+        db.session.commit()
+        return jsonify({"error": "too_many_attempts", "message": "Too many failed attempts. Request a new reset code."}), 400
+
+    otp_valid = bool(otp and check_password_hash(reset_row.code_hash, otp))
+    known_names = {(user.name or "").strip().lower()}
+    if user.vendor_profile and user.vendor_profile.name:
+        known_names.add(user.vendor_profile.name.strip().lower())
+    known_names.discard("")
+    name_valid = bool(not reset_row.otp_delivered and account_name and account_name in known_names)
+
+    if not (otp_valid or name_valid):
+        reset_row.attempts += 1
+        db.session.commit()
+        msg = (
+            "Enter the valid 6-digit OTP sent to your device."
+            if reset_row.otp_delivered
+            else "Account name or 6-digit OTP did not match."
+        )
+        return jsonify({"error": "invalid_verification", "message": msg}), 400
+
+    reset_row.used = True
+    _set_user_password(user, new_password)
+    _notify_user(
+        user.id,
+        role=user.role,
+        category="security",
+        title="Password updated",
+        body="Your Veggie Vendor password was reset successfully.",
+        phone=user.phone,
+    )
+    return jsonify({"reset": True, "message": "Password reset successfully. You can sign in now."})
+
+
+@app.post("/api/auth/change-password")
+@require_auth
+def change_password():
+    """Change password for the currently signed-in user."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    current_password = str(data.get("current_password") or "")
+    new_password = str(data.get("new_password") or "")
+    if not current_password or not new_password:
+        return jsonify({"error": "current_password and new_password are required"}), 400
+    if len(new_password) < 4:
+        return jsonify({"error": "password_too_short", "message": "Password must be at least 4 characters."}), 400
+
+    user = g.current_user
+    if not check_password_hash(user.password_hash, current_password):
+        return jsonify({"error": "invalid_credentials", "message": "Current password is incorrect."}), 400
+
+    _set_user_password(user, new_password)
+    return jsonify({"updated": True})
 
 
 # ---------- Products ----------
@@ -1783,6 +1951,11 @@ def vendor_chat_catalog(vendor_id):
             "engine": engine,
         })
 
+    try:
+        stock_date = parse_date(data.get("date")) if data.get("date") else date.today()
+    except ValueError:
+        stock_date = date.today()
+
     saved_listings = []
     for it in parsed_items:
         action = str(it.get("action") or "upsert").lower()
@@ -1793,6 +1966,7 @@ def vendor_chat_catalog(vendor_id):
                 product, _ = _get_or_create_product(
                     str(it.get("name") or it.get("raw_name") or ""),
                     unit=it.get("unit"),
+                    category=it.get("category"),
                     name_ta=it.get("name_ta"),
                     name_hi=it.get("name_hi"),
                     common_spellings=it.get("common_spellings"),
@@ -1801,6 +1975,7 @@ def vendor_chat_catalog(vendor_id):
             product, _ = _get_or_create_product(
                 str(it.get("name") or it.get("raw_name") or ""),
                 unit=it.get("unit"),
+                category=it.get("category"),
                 name_ta=it.get("name_ta"),
                 name_hi=it.get("name_hi"),
                 common_spellings=it.get("common_spellings"),
@@ -1838,14 +2013,37 @@ def vendor_chat_catalog(vendor_id):
             vp.available = True
         if stock is not None:
             vp.stock = stock
+            daily_row = DailyStock.query.filter_by(
+                vendor_id=vendor_id, product_id=product.id, stock_date=stock_date
+            ).first()
+            if daily_row is None:
+                daily_row = DailyStock(
+                    vendor_id=vendor_id,
+                    product_id=product.id,
+                    stock_date=stock_date,
+                    purchased_qty=stock,
+                    unit_cost=0.0,
+                    sold_qty=0.0,
+                    unit_price=vp.price or 0.0,
+                )
+                db.session.add(daily_row)
+            else:
+                daily_row.purchased_qty = stock
+                if vp.price:
+                    daily_row.unit_price = vp.price
         db.session.flush()
         saved_listings.append(vp.to_dict())
 
     db.session.commit()
+    summary_parts = [
+        f"{row.get('product_name')} ({row.get('category', 'vegetable')}: {row.get('stock', 0)} {row.get('unit', 'kg')})"
+        for row in saved_listings
+    ]
     return jsonify({
-        "reply": f"Updated {len(saved_listings)} product(s) in your catalog.",
+        "reply": f"Updated {len(saved_listings)} product(s): {', '.join(summary_parts)}." if saved_listings else "Updated 0 product(s).",
         "items": saved_listings,
         "applied_count": len(saved_listings),
+        "stock_date": stock_date.isoformat(),
         "engine": engine,
     }), 201
 
@@ -3482,6 +3680,136 @@ def receive_whatsapp_webhook():
                     app.logger.debug("WhatsApp webhook auto-reply skipped: %s", exc)
 
     return jsonify({"status": "ok", "processed": processed})
+
+
+def _forward_support_to_owners(ticket: SupportFeedback) -> list[str]:
+    """Forward feedback to configured owner notification channels cleanly without failing requests."""
+    delivered: list[str] = ["saved_db"]
+    summary_text = (
+        f"[Support #{ticket.id}] ({ticket.role}) {ticket.user_name or 'User'} "
+        f"[{ticket.category}]"
+        + (f" ★{ticket.rating}/5" if ticket.rating else "")
+        + (f" · {ticket.subject}" if ticket.subject else "")
+        + f": {ticket.message}"
+    )
+    app.logger.info("SUPPORT_FEEDBACK %s", summary_text)
+
+    webhook_url = os.environ.get("SUPPORT_WEBHOOK_URL", "").strip()
+    if webhook_url:
+        try:
+            import httpx
+            resp = httpx.post(
+                webhook_url,
+                json={"text": summary_text, "feedback": ticket.to_dict()},
+                timeout=4.0,
+            )
+            if 200 <= resp.status_code < 300:
+                delivered.append("webhook")
+        except Exception as exc:
+            app.logger.warning("Support webhook delivery failed: %s", exc)
+
+    owner_phone = os.environ.get("SUPPORT_WHATSAPP_PHONE", "").strip() or os.environ.get("OWNER_WHATSAPP_PHONE", "").strip()
+    if owner_phone:
+        try:
+            if send_whatsapp_text_reply(owner_phone, summary_text[:950]):
+                delivered.append("whatsapp")
+        except Exception as exc:
+            app.logger.warning("Support WhatsApp owner forward skipped: %s", exc)
+
+    return delivered
+
+
+def _support_contact_links() -> dict:
+    support_email = os.environ.get("SUPPORT_EMAIL", "").strip()
+    wa_url = get_whatsapp_activate_url("Hi Veggie Vendor Support team! I have feedback/support request:")
+    return {
+        "support_email": support_email or None,
+        "whatsapp_support_url": wa_url,
+    }
+
+
+@app.post("/api/support/feedback")
+@require_auth
+def submit_support_feedback():
+    """Submit app performance feedback, suggestions, or support questions from vendor or customer."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+
+    message = str(data.get("message") or "").strip()
+    if not message:
+        return jsonify({"error": "Please enter your feedback or support message."}), 400
+    if len(message) > 4000:
+        return jsonify({"error": "Message must be 4000 characters or fewer."}), 400
+
+    allowed_categories = {"performance", "suggestion", "bug", "support", "general"}
+    category = str(data.get("category") or "general").strip().lower()
+    if category not in allowed_categories:
+        category = "general"
+
+    raw_rating = data.get("rating")
+    rating = None
+    if raw_rating is not None and raw_rating != "":
+        try:
+            rating = int(raw_rating)
+            if not (1 <= rating <= 5):
+                return jsonify({"error": "rating must be between 1 and 5"}), 400
+        except (TypeError, ValueError):
+            return jsonify({"error": "rating must be an integer between 1 and 5"}), 400
+
+    subject = str(data.get("subject") or "").strip()[:160] or None
+    page_context = str(data.get("page_context") or "").strip()[:120] or None
+    user = g.current_user
+
+    ticket = SupportFeedback(
+        user_id=user.id,
+        user_name=(user.name or "")[:120],
+        user_phone=(user.phone or "")[:30],
+        role=(user.role or "customer")[:20],
+        category=category,
+        rating=rating,
+        subject=subject,
+        message=message,
+        page_context=page_context,
+        status="received",
+    )
+    db.session.add(ticket)
+    db.session.commit()
+
+    delivered = _forward_support_to_owners(ticket)
+    try:
+        _notify_user(
+            user.id,
+            role=user.role,
+            category="direct_message",
+            title=f"Support & Feedback #{ticket.id} received",
+            body="Thank you! Your message has reached the Veggie Vendor team.",
+            metadata={"ticket_id": ticket.id, "support_category": ticket.category},
+        )
+    except Exception:
+        pass
+
+    return jsonify({
+        "ticket": ticket.to_dict(),
+        "delivered": delivered,
+        **_support_contact_links(),
+    }), 201
+
+
+@app.get("/api/support/feedback")
+@require_auth
+def list_my_support_feedback():
+    """Return support & feedback tickets submitted by the authenticated user."""
+    rows = (
+        SupportFeedback.query.filter_by(user_id=g.current_user.id)
+        .order_by(SupportFeedback.created_at.desc(), SupportFeedback.id.desc())
+        .limit(25)
+        .all()
+    )
+    return jsonify({
+        "items": [r.to_dict() for r in rows],
+        **_support_contact_links(),
+    })
 
 
 @app.get("/api/health")

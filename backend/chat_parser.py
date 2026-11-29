@@ -114,6 +114,7 @@ def _build_vendor_item(
         "name_hi": (existing.get("name_hi") if existing else None) or resolved["name_hi"],
         "common_spellings": (existing.get("common_spellings") if existing else None) or resolved["common_spellings"],
         "unit": unit or (existing.get("unit") if existing else None) or resolved["unit"],
+        "category": (existing.get("category") if existing else None) or resolved.get("category", "vegetable"),
         "price": price,
         "stock": stock,
         "is_new_product": existing is None,

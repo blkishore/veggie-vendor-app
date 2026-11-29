@@ -107,4 +107,12 @@ test("push notification helpers and vision translations work safely in Node", ()
   assert.equal(translate("hi", "tracking.stage.out_for_delivery"), "रास्ते में है");
   assert.equal(translate("en", "messages.activateWhatsapp"), "Activate WhatsApp Alerts");
   assert.equal(translate("ta", "messages.activateWhatsapp"), "WhatsApp அறிவிப்பை இயக்கு");
+  assert.equal(translate("en", "auth.showPassword"), "Show");
+  assert.equal(translate("ta", "auth.hidePassword"), "மறை");
+  assert.equal(translate("hi", "auth.forgotPassword"), "पासवर्ड भूल गए / रीसेट करें?");
+  assert.equal(translate("en", "chat.autoUpdateOnEnter"), "Auto-update today's list on Enter");
+  assert.equal(translate("en", "nav.support"), "Support & Feedback");
+  assert.equal(translate("ta", "nav.support"), "உதவி & கருத்துகள்");
+  assert.equal(translate("hi", "nav.support"), "सहायता व सुझाव");
+  assert.equal(translate("en", "orders.viewItems"), "View items");
 });
