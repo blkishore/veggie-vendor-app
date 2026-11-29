@@ -204,6 +204,17 @@ export const api = {
       body: JSON.stringify(token ? { token } : {}),
     }),
   getNotificationStatus: () => request("/notifications/status"),
+  getMessages: (unreadOnly = false) =>
+    request(`/messages${unreadOnly ? "?unread_only=true" : ""}`),
+  markMessageRead: (messageId) =>
+    request(`/messages/${messageId}/read`, { method: "PATCH" }),
+  markAllMessagesRead: () =>
+    request("/messages/read-all", { method: "POST" }),
+  sendOrderMessage: (payload) =>
+    request("/messages/send", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getStorageStatus: () => request("/storage/status"),
   getVendorOrders: (vendorId) => request(`/vendors/${vendorId}/orders`),
   updateOrderStatus: (orderId, status, extra = {}) =>
@@ -211,6 +222,13 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ status, ...extra }),
     }),
+  updateOrderTracking: (orderId, payload) =>
+    request(`/orders/${orderId}/tracking`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  trackOrderPublic: (trackingCode) =>
+    request(`/track/${encodeURIComponent(trackingCode)}`),
   getVendorDemand: (vendorId, date) =>
     request(`/vendors/${vendorId}/demand?date=${date}`),
   getProcurementList: (vendorId, date) =>

@@ -99,4 +99,10 @@ test("push notification helpers and vision translations work safely in Node", ()
   assert.equal(translate("en", "vision.addToCatalog"), "Add to catalog");
   assert.equal(translate("ta", "vision.detectedBill"), "மண்டி பில்");
   assert.equal(translate("hi", "vision.detectedProduce"), "सब्ज़ी पहचानी गई");
+  assert.equal(translate("en", "messages.cat.order_booking"), "Booking Confirmed");
+  assert.equal(translate("ta", "messages.cat.payment"), "கட்டணம்");
+  assert.equal(translate("hi", "messages.cat.order_delivered"), "डिलीवर हुआ");
+  assert.equal(translate("en", "tracking.stage.out_for_delivery"), "Out for delivery");
+  assert.equal(translate("ta", "tracking.stage.out_for_delivery"), "வழியில் உள்ளது");
+  assert.equal(translate("hi", "tracking.stage.out_for_delivery"), "रास्ते में है");
 });

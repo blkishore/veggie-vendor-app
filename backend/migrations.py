@@ -87,6 +87,26 @@ def _migration_006_device_tokens():
     db.create_all()
 
 
+def _migration_007_notifications():
+    db.create_all()
+
+
+def _migration_008_order_tracking():
+    inspector = inspect(db.engine)
+    if "orders" in inspector.get_table_names():
+        cols = {col["name"] for col in inspector.get_columns("orders")}
+        with db.engine.begin() as conn:
+            if "tracking_code" not in cols:
+                conn.execute(text("ALTER TABLE orders ADD COLUMN tracking_code VARCHAR(32)"))
+            if "delivery_stage" not in cols:
+                conn.execute(text("ALTER TABLE orders ADD COLUMN delivery_stage VARCHAR(40)"))
+            if "tracking_note" not in cols:
+                conn.execute(text("ALTER TABLE orders ADD COLUMN tracking_note VARCHAR(240)"))
+            if "tracking_updated_at" not in cols:
+                conn.execute(text("ALTER TABLE orders ADD COLUMN tracking_updated_at DATETIME"))
+    db.create_all()
+
+
 MIGRATIONS = [
     ("001_vendor_upi_id", _migration_001_vendor_upi_id),
     ("002_create_missing_tables", _migration_002_create_missing_tables),
@@ -94,6 +114,8 @@ MIGRATIONS = [
     ("004_vendor_payment_qr_url", _migration_004_vendor_payment_qr_url),
     ("005_vendor_product_image_url", _migration_005_vendor_product_image_url),
     ("006_device_tokens", _migration_006_device_tokens),
+    ("007_notifications", _migration_007_notifications),
+    ("008_order_tracking", _migration_008_order_tracking),
 ]
 
 

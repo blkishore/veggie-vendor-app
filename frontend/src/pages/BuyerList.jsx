@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, formatINR, todayISO } from "../api.js";
+import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
 import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import { startVoiceCapture } from "../utils/voice.js";
 
 export default function BuyerList({ vendorId, buyerId, buyerName }) {
   const { lang, t } = useLanguage();
+  const { refreshMessages } = useAuth();
   const [searchParams] = useSearchParams();
   const qrVendorId = searchParams.get("vendor");
   const initialVendorPref = qrVendorId || vendorId || "";
@@ -215,6 +218,9 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
         vendorName: currentVendor?.name || "vendor",
         vendorUpi: currentVendor?.upi_id || null,
         vendorPaymentQr: currentVendor?.payment_qr_url || null,
+        trackingCode: order.tracking_code || null,
+        trackingUrl: order.full_tracking_url || (order.tracking_code ? `${window.location.origin}/track/${order.tracking_code}` : null),
+        whatsappShareUrl: order.whatsapp_share_url || null,
         mode: orderMode,
         summaryLines: orderItems.map(([productId, quantity]) => {
           const p = products.find((item) => item.product_id === Number(productId));
@@ -223,6 +229,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
       });
       setQuantities({});
       await loadCustomerActivity();
+      refreshMessages?.();
     } catch (sendError) {
       setError(sendError.message);
     } finally {
@@ -238,6 +245,7 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
       await api.updateOrderStatus(orderId, "cancelled");
       setNotice(t("orders.statusUpdated", { id: orderId, status: t("orders.status.cancelled") }));
       await loadCustomerActivity();
+      refreshMessages?.();
     } catch (cancelError) {
       setError(cancelError.message);
     } finally {
@@ -605,16 +613,25 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                     {t("customer.payViaUpi", { amount: formatINR(confirmation.totalAmount) })}
                   </a>
                 )}
+                {confirmation.trackingCode && (
+                  <Link
+                    className="ghost"
+                    style={{ textDecoration: "none" }}
+                    to={`/track/${confirmation.trackingCode}`}
+                  >
+                    📍 {t("tracking.trackOrder")}
+                  </Link>
+                )}
                 <a
                   className="ghost"
                   style={{ textDecoration: "none" }}
                   target="_blank"
                   rel="noopener noreferrer"
-                  href={`https://wa.me/?text=${encodeURIComponent(
-                    `Order #${confirmation.id} (${confirmation.mode}) - ${confirmation.vendorName}:\n${(confirmation.summaryLines || []).join("\n")}\nTotal: ${formatINR(confirmation.totalAmount)}`
+                  href={confirmation.whatsappShareUrl || `https://wa.me/?text=${encodeURIComponent(
+                    `Order #${confirmation.id} (${confirmation.mode}) - ${confirmation.vendorName}:\n${(confirmation.summaryLines || []).join("\n")}\nTotal: ${formatINR(confirmation.totalAmount)}${confirmation.trackingUrl ? `\nTrack live: ${confirmation.trackingUrl}` : ""}`
                   )}`}
                 >
-                  {t("customer.shareWhatsapp")}
+                  💬 {t("customer.shareWhatsapp")}
                 </a>
                 <button className="ghost" type="button" onClick={() => setConfirmation(null)}>
                   {t("customer.startAnother")}
@@ -797,6 +814,32 @@ export default function BuyerList({ vendorId, buyerId, buyerName }) {
                             : t("orders.itemPlural", { count: itemCount })}{" "}
                           · {formatINR(order.total_amount)}
                         </div>
+                        <div className="order-actions" style={{ marginTop: "6px" }}>
+                          {order.delivery_stage && (
+                            <span className="status-pill">{t(`tracking.stage.${order.delivery_stage}`)}</span>
+                          )}
+                          {order.tracking_code && (
+                            <Link
+                              className="ghost chat-speak-btn"
+                              style={{ textDecoration: "none" }}
+                              to={`/track/${order.tracking_code}`}
+                            >
+                              📍 {t("tracking.trackShort")}
+                            </Link>
+                          )}
+                          {order.whatsapp_share_url && (
+                            <a
+                              className="ghost chat-speak-btn"
+                              style={{ textDecoration: "none" }}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              href={order.whatsapp_share_url}
+                            >
+                              💬 WhatsApp
+                            </a>
+                          )}
+                        </div>
+                        <OrderQuickMessage orderId={order.id} />
                       </div>
                       <div className="order-actions">
                         <span className={`status-pill ${status}`}>{t(`orders.status.${status}`)}</span>

@@ -1,0 +1,280 @@
+"""Multi-channel notification, branded WhatsApp alerts, and live tracking URL dispatcher."""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from fcm_push import is_fcm_configured, send_push_to_tokens
+from models import DeviceToken, NotificationMessage, db
+
+logger = logging.getLogger(__name__)
+
+
+def _normalize_phone_e164(phone: str | None) -> str | None:
+    """Normalize local 10-digit Indian numbers or international numbers to +E.164."""
+    raw = re.sub(r"[^\d+]", "", (phone or "").strip())
+    if not raw:
+        return None
+    if raw.startswith("+"):
+        return raw if len(raw) >= 10 else None
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) == 10:
+        return f"+91{digits}"
+    if len(digits) >= 11:
+        return f"+{digits}"
+    return None
+
+
+def get_brand_name(vendor_name: str | None = None) -> str:
+    app_brand = os.environ.get("WHATSAPP_BUSINESS_NAME", "Veggie Vendor").strip() or "Veggie Vendor"
+    if vendor_name and vendor_name.strip():
+        return f"{vendor_name.strip()} ({app_brand})"
+    return app_brand
+
+
+def build_public_url(path: str | None, host_url: str | None = None) -> str | None:
+    if not path:
+        return None
+    if path.startswith("http://") or path.startswith("https://"):
+        return path
+    base = os.environ.get("PUBLIC_APP_URL", "").strip().rstrip("/")
+    if not base and host_url:
+        base = host_url.strip().rstrip("/")
+    clean_path = path if path.startswith("/") else f"/{path}"
+    return f"{base}{clean_path}" if base else clean_path
+
+
+def build_whatsapp_share_url(phone: str | None, text: str) -> str:
+    norm = _normalize_phone_e164(phone)
+    digits = norm.lstrip("+") if norm else ""
+    encoded = quote(text or "")
+    return f"https://wa.me/{digits}?text={encoded}" if digits else f"https://wa.me/?text={encoded}"
+
+
+def is_whatsapp_cloud_configured() -> bool:
+    return bool(
+        os.environ.get("WHATSAPP_TOKEN", "").strip()
+        and os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+    )
+
+
+def is_twilio_configured() -> bool:
+    return bool(
+        os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+        and os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+        and os.environ.get("TWILIO_FROM_NUMBER", "").strip()
+    )
+
+
+def get_messaging_channels_status() -> dict[str, Any]:
+    return {
+        "in_app": True,
+        "fcm_push": is_fcm_configured(),
+        "whatsapp_cloud": is_whatsapp_cloud_configured(),
+        "twilio_sms": is_twilio_configured(),
+        "whatsapp_business_name": get_brand_name(),
+    }
+
+
+def format_branded_alert_text(
+    *,
+    brand_name: str,
+    title: str,
+    body: str,
+    tracking_url: str | None = None,
+) -> str:
+    lines = [f"*{brand_name}*", title, body]
+    if tracking_url:
+        lines.append(f"Track live & delivery updates: {tracking_url}")
+    return "\n".join(lines)[:1000]
+
+
+def _send_whatsapp_cloud_message(
+    phone_e164: str,
+    *,
+    brand_name: str,
+    title: str,
+    body: str,
+    tracking_url: str | None = None,
+) -> bool:
+    token = os.environ.get("WHATSAPP_TOKEN", "").strip()
+    phone_number_id = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+    if not token or not phone_number_id:
+        return False
+
+    url = f"https://graph.facebook.com/v21.0/{phone_number_id}/messages"
+    template_name = os.environ.get("WHATSAPP_TEMPLATE_NAME", "").strip()
+    template_lang = os.environ.get("WHATSAPP_TEMPLATE_LANG", "en").strip() or "en"
+    to_digits = phone_e164.lstrip("+")
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+    if template_name:
+        params = [
+            {"type": "text", "text": f"{brand_name}: {title}"[:120]},
+            {"type": "text", "text": (f"{body} {tracking_url or ''}").strip()[:500]},
+        ]
+        payload: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "to": to_digits,
+            "type": "template",
+            "template": {
+                "name": template_name,
+                "language": {"code": template_lang},
+                "components": [{"type": "body", "parameters": params}],
+            },
+        }
+    else:
+        payload = {
+            "messaging_product": "whatsapp",
+            "to": to_digits,
+            "type": "text",
+            "text": {
+                "preview_url": True,
+                "body": format_branded_alert_text(
+                    brand_name=brand_name,
+                    title=title,
+                    body=body,
+                    tracking_url=tracking_url,
+                ),
+            },
+        }
+
+    res = httpx.post(url, headers=headers, json=payload, timeout=6.0)
+    return 200 <= res.status_code < 300
+
+
+def _send_twilio_message(phone_e164: str, message_text: str) -> bool:
+    sid = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+    auth_token = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+    from_num = os.environ.get("TWILIO_FROM_NUMBER", "").strip()
+    if not sid or not auth_token or not from_num:
+        return False
+    to_val = f"whatsapp:{phone_e164}" if from_num.startswith("whatsapp:") and not phone_e164.startswith("whatsapp:") else phone_e164
+    res = httpx.post(
+        f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
+        auth=(sid, auth_token),
+        data={"From": from_num, "To": to_val, "Body": message_text[:1000]},
+        timeout=6.0,
+    )
+    return 200 <= res.status_code < 300
+
+
+def dispatch_message(
+    user_id: int | None,
+    *,
+    role: str,
+    category: str,
+    title: str,
+    body: str,
+    order_id: int | None = None,
+    vendor_id: int | None = None,
+    metadata: dict[str, Any] | None = None,
+    phone: str | None = None,
+    vendor_name: str | None = None,
+    tracking_code: str | None = None,
+    tracking_url: str | None = None,
+    push_fn=None,
+    push_enabled_fn=None,
+) -> dict[str, Any] | None:
+    """Persist an in-app NotificationMessage and fan out to FCM push and optional WhatsApp/SMS."""
+    if not user_id:
+        return None
+
+    channels = ["in_app"]
+    brand_name = get_brand_name(vendor_name)
+    branded_text = format_branded_alert_text(
+        brand_name=brand_name,
+        title=title,
+        body=body,
+        tracking_url=tracking_url,
+    )
+    clean_meta = dict(metadata or {})
+    if tracking_code:
+        clean_meta["tracking_code"] = tracking_code
+    if tracking_url:
+        clean_meta["tracking_url"] = tracking_url
+    clean_meta["brand_name"] = brand_name
+    clean_meta["whatsapp_share_url"] = build_whatsapp_share_url(phone, branded_text)
+
+    row = NotificationMessage(
+        user_id=int(user_id),
+        role=(role or "customer")[:20],
+        category=(category or "general")[:40],
+        title=(title or "Notification")[:160],
+        body=str(body or ""),
+        order_id=order_id,
+        vendor_id=vendor_id,
+        is_read=False,
+        metadata_json=clean_meta or None,
+    )
+    db.session.add(row)
+    db.session.commit()
+
+    fcm_check = push_enabled_fn or is_fcm_configured
+    fcm_send = push_fn or send_push_to_tokens
+    try:
+        if fcm_check():
+            tokens = [
+                r.token
+                for r in DeviceToken.query.filter_by(user_id=int(user_id)).all()
+                if r.token
+            ]
+            if tokens:
+                push_data = {
+                    "type": category,
+                    **({"order_id": str(order_id)} if order_id is not None else {}),
+                    **({"vendor_id": str(vendor_id)} if vendor_id is not None else {}),
+                    **({"tracking_code": tracking_code} if tracking_code else {}),
+                    **({"tracking_url": tracking_url} if tracking_url else {}),
+                }
+                res = fcm_send(tokens, f"{brand_name} · {title}", body, data=push_data)
+                if res.get("sent", 0) > 0:
+                    channels.append("fcm_push")
+                stale = res.get("unregistered_tokens") or []
+                if stale:
+                    DeviceToken.query.filter(DeviceToken.token.in_(stale)).delete(synchronize_session=False)
+                    db.session.commit()
+    except Exception as exc:
+        logger.debug("FCM fanout skipped for user %s: %s", user_id, exc)
+
+    norm_phone = _normalize_phone_e164(phone)
+    if norm_phone:
+        if is_whatsapp_cloud_configured():
+            try:
+                if _send_whatsapp_cloud_message(
+                    norm_phone,
+                    brand_name=brand_name,
+                    title=title,
+                    body=body,
+                    tracking_url=tracking_url,
+                ):
+                    channels.append("whatsapp_cloud")
+            except Exception as exc:
+                logger.debug("WhatsApp Cloud send skipped: %s", exc)
+        if is_twilio_configured():
+            try:
+                if _send_twilio_message(norm_phone, branded_text):
+                    channels.append("twilio_sms")
+            except Exception as exc:
+                logger.debug("Twilio send skipped: %s", exc)
+
+    return {"notification": row.to_dict(), "channels": channels}
+
+
+def format_order_items_summary(order_items: list) -> str:
+    parts = []
+    for it in order_items:
+        name = getattr(getattr(it, "product", None), "name", None) or (
+            it.get("product_name") if isinstance(it, dict) else None
+        ) or f"Item #{getattr(it, 'product_id', None) or (it.get('product_id') if isinstance(it, dict) else '')}"
+        qty = getattr(it, "quantity", None) if not isinstance(it, dict) else it.get("quantity")
+        unit = getattr(getattr(it, "product", None), "unit", None) or (
+            it.get("unit") if isinstance(it, dict) else ""
+        ) or ""
+        parts.append(f"{name} {qty}{unit}".strip())
+    return ", ".join(parts)

@@ -6,6 +6,7 @@ is plain, portable SQL — switching to MySQL later is just a connection
 string change in app.py (see the DATABASE_URL env var).
 """
 from datetime import date, datetime, timezone
+import secrets
 from flask_sqlalchemy import SQLAlchemy
 
 db = SQLAlchemy()
@@ -307,10 +308,27 @@ class Order(db.Model):
     mode = db.Column(db.String(20), default="pickup")  # pickup, delivery
     # pending, accepted, fulfilled, cancelled
     status = db.Column(db.String(20), default="pending")
+    tracking_code = db.Column(
+        db.String(32),
+        unique=True,
+        index=True,
+        default=lambda: f"VV{secrets.token_hex(4).upper()}",
+    )
+    delivery_stage = db.Column(db.String(40), default="placed")
+    tracking_note = db.Column(db.String(240))
+    tracking_updated_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
     created_at = db.Column(
         db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     items = db.relationship("OrderItem", backref="order", lazy=True)
+    events = db.relationship(
+        "OrderEvent",
+        backref="order",
+        lazy=True,
+        order_by="OrderEvent.created_at.asc(), OrderEvent.id.asc()",
+    )
     buyer = db.relationship("Buyer")
 
     def to_dict(self):
@@ -322,8 +340,40 @@ class Order(db.Model):
             "total_amount": self.total_amount,
             "mode": self.mode,
             "status": self.status,
+            "tracking_code": self.tracking_code,
+            "tracking_url": f"/track/{self.tracking_code}" if self.tracking_code else None,
+            "delivery_stage": self.delivery_stage or "placed",
+            "tracking_note": self.tracking_note,
+            "tracking_updated_at": self.tracking_updated_at.isoformat() if self.tracking_updated_at else None,
             "created_at": self.created_at.isoformat(),
             "items": [it.to_dict() for it in self.items],
+        }
+
+
+class OrderEvent(db.Model):
+    """Granular delivery, payment, and message timeline event for live order tracking."""
+
+    __tablename__ = "order_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    order_id = db.Column(db.Integer, db.ForeignKey("orders.id"), nullable=False, index=True)
+    stage = db.Column(db.String(40), nullable=False)
+    title = db.Column(db.String(160), nullable=False)
+    description = db.Column(db.Text)
+    actor_role = db.Column(db.String(20), default="system")
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "order_id": self.order_id,
+            "stage": self.stage,
+            "title": self.title,
+            "description": self.description,
+            "actor_role": self.actor_role,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
 
@@ -426,4 +476,39 @@ class DeviceToken(db.Model):
             "platform": self.platform,
             "device_name": self.device_name,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class NotificationMessage(db.Model):
+    """Persistent in-app booking, order status, payment, and pre-order messages."""
+
+    __tablename__ = "notifications"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    role = db.Column(db.String(20), nullable=False)
+    category = db.Column(db.String(40), nullable=False, default="general")
+    title = db.Column(db.String(160), nullable=False)
+    body = db.Column(db.Text, nullable=False)
+    order_id = db.Column(db.Integer)
+    vendor_id = db.Column(db.Integer)
+    is_read = db.Column(db.Boolean, nullable=False, default=False)
+    metadata_json = db.Column(db.JSON)
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "role": self.role,
+            "category": self.category,
+            "title": self.title,
+            "body": self.body,
+            "order_id": self.order_id,
+            "vendor_id": self.vendor_id,
+            "is_read": bool(self.is_read),
+            "metadata": self.metadata_json or {},
+            "created_at": self.created_at.isoformat() if self.created_at else None,
         }

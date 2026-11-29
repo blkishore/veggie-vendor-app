@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import {
   getLastRegisteredPushToken,
@@ -12,6 +12,57 @@ export function AuthProvider({ children }) {
   const [checkingSession, setCheckingSession] = useState(api.hasAuthToken());
   const [sessionError, setSessionError] = useState(null);
   const [pushBanner, setPushBanner] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [messageChannels, setMessageChannels] = useState({ in_app: true });
+  const seenMsgIdsRef = useRef(null);
+
+  const refreshMessages = useCallback(async () => {
+    if (!api.hasAuthToken()) return;
+    try {
+      const res = await api.getMessages();
+      const list = Array.isArray(res?.messages) ? res.messages : [];
+      setMessages(list);
+      setUnreadCount(Number(res?.unread_count || 0));
+      if (res?.channels) setMessageChannels(res.channels);
+
+      if (seenMsgIdsRef.current === null) {
+        seenMsgIdsRef.current = new Set(list.map((m) => m.id));
+      } else {
+        const newestUnread = list.find(
+          (m) => !m.is_read && !seenMsgIdsRef.current.has(m.id)
+        );
+        for (const m of list) seenMsgIdsRef.current.add(m.id);
+        if (newestUnread) {
+          setPushBanner({ title: newestUnread.title, body: newestUnread.body });
+        }
+      }
+    } catch {
+      // Non-blocking message refresh
+    }
+  }, []);
+
+  const markMessageRead = useCallback(async (messageId) => {
+    try {
+      await api.markMessageRead(messageId);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, is_read: true } : m))
+      );
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
+  const markAllMessagesRead = useCallback(async () => {
+    try {
+      await api.markAllMessagesRead();
+      setMessages((prev) => prev.map((m) => ({ ...m, is_read: true })));
+      setUnreadCount(0);
+    } catch {
+      // Non-blocking
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -44,10 +95,18 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (!auth?.user?.id || !api.hasAuthToken()) {
+      seenMsgIdsRef.current = null;
       return undefined;
     }
     let cleanup = () => {};
     let active = true;
+    refreshMessages();
+    const pollId = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        refreshMessages();
+      }
+    }, 20000);
+
     registerDevicePushNotifications({
       onToken: (token, platform) => {
         if (!active) return;
@@ -66,6 +125,7 @@ export function AuthProvider({ children }) {
         if (title || body) {
           setPushBanner({ title, body });
         }
+        refreshMessages();
       },
     }).then((fn) => {
       if (active) cleanup = fn;
@@ -73,14 +133,16 @@ export function AuthProvider({ children }) {
     });
     return () => {
       active = false;
+      clearInterval(pollId);
       cleanup();
     };
-  }, [auth?.user?.id]);
+  }, [auth?.user?.id, refreshMessages]);
 
   const login = useCallback((payload) => {
     if (payload?.token) {
       api.setAuthToken(payload.token);
     }
+    seenMsgIdsRef.current = null;
     setSessionError(null);
     setAuth(payload);
   }, []);
@@ -92,6 +154,9 @@ export function AuthProvider({ children }) {
     }
     api.setAuthToken(null);
     setAuth(null);
+    setMessages([]);
+    setUnreadCount(0);
+    seenMsgIdsRef.current = null;
     setPushBanner(null);
     setSessionError(null);
   }, []);
@@ -115,6 +180,12 @@ export function AuthProvider({ children }) {
         updateProfile,
         pushBanner,
         dismissPushBanner,
+        messages,
+        unreadCount,
+        messageChannels,
+        refreshMessages,
+        markMessageRead,
+        markAllMessagesRead,
       }}
     >
       {children}

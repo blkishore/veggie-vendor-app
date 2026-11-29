@@ -1107,3 +1107,196 @@ def test_fcm_push_registration_order_trigger_and_storage_status(client, seeded, 
     )
     assert unreg.status_code == 200
     assert unreg.get_json()["removed"] == 1
+
+
+def test_end_to_end_order_booking_status_payment_and_direct_messages(client, seeded):
+    vendor_headers = login(client, "9000000000", "vendorpass")
+    buyer_headers = login(client, "9000000001", "buyerpass")
+
+    # Stock a catalog product
+    assert client.post(
+        f"/api/vendors/{seeded['vendor_id']}/catalog",
+        headers=vendor_headers,
+        json={"product_id": seeded["product_id"], "price": 40, "stock": 12, "available": True},
+    ).status_code == 201
+
+    # 1. Customer places order -> Vendor receives order_new + Customer receives order_booking
+    order_res = client.post(
+        "/api/orders",
+        headers=buyer_headers,
+        json={
+            "buyer_id": seeded["buyer_id"],
+            "vendor_id": seeded["vendor_id"],
+            "mode": "pickup",
+            "items": [{"product_id": seeded["product_id"], "quantity": 2}],
+        },
+    )
+    assert order_res.status_code == 201
+    order_id = order_res.get_json()["id"]
+
+    v_inbox = client.get("/api/messages", headers=vendor_headers).get_json()
+    c_inbox = client.get("/api/messages", headers=buyer_headers).get_json()
+    assert any(m["category"] == "order_new" and m["order_id"] == order_id for m in v_inbox["messages"])
+    assert any(m["category"] == "order_booking" and m["order_id"] == order_id for m in c_inbox["messages"])
+
+    # 2. Vendor accepts -> Customer gets order_accepted
+    assert client.patch(
+        f"/api/orders/{order_id}/status",
+        headers=vendor_headers,
+        json={"status": "accepted"},
+    ).status_code == 200
+    c_inbox_acc = client.get("/api/messages", headers=buyer_headers).get_json()
+    assert any(m["category"] == "order_accepted" and m["order_id"] == order_id for m in c_inbox_acc["messages"])
+
+    # 3. Vendor fulfills with UPI -> Customer gets order_delivered + payment receipt, Vendor gets payment receipt
+    assert client.patch(
+        f"/api/orders/{order_id}/status",
+        headers=vendor_headers,
+        json={"status": "fulfilled", "payment_mode": "upi"},
+    ).status_code == 200
+    c_inbox_ful = client.get("/api/messages", headers=buyer_headers).get_json()
+    v_inbox_ful = client.get("/api/messages", headers=vendor_headers).get_json()
+    assert any(m["category"] == "order_delivered" and m["order_id"] == order_id for m in c_inbox_ful["messages"])
+    assert any(m["category"] == "payment" and m["order_id"] == order_id for m in c_inbox_ful["messages"])
+    assert any(m["category"] == "payment" and m["order_id"] == order_id for m in v_inbox_ful["messages"])
+
+    # 4. Direct order messages between customer and vendor
+    assert client.post(
+        "/api/messages/send",
+        headers=buyer_headers,
+        json={"order_id": order_id, "message": "Reached near the stall"},
+    ).status_code == 201
+    assert client.post(
+        "/api/messages/send",
+        headers=vendor_headers,
+        json={"order_id": order_id, "message": "Packed and ready!"},
+    ).status_code == 201
+    assert any(
+        m["category"] == "direct_message" and "Reached near the stall" in m["body"]
+        for m in client.get("/api/messages", headers=vendor_headers).get_json()["messages"]
+    )
+    assert any(
+        m["category"] == "direct_message" and "Packed and ready!" in m["body"]
+        for m in client.get("/api/messages", headers=buyer_headers).get_json()["messages"]
+    )
+
+    # 5. Pre-order booking + vendor confirmation with token UPI -> Customer gets both messages
+    demand_res = client.post(
+        "/api/demand",
+        headers=buyer_headers,
+        json={
+            "vendor_id": seeded["vendor_id"],
+            "product_id": seeded["product_id"],
+            "quantity": 3,
+            "requested_for_date": "2026-12-01",
+        },
+    )
+    assert demand_res.status_code == 201
+    demand_id = demand_res.get_json()["id"]
+    assert client.patch(
+        f"/api/demand/{demand_id}/confirm",
+        headers=vendor_headers,
+        json={"token_paid": True},
+    ).status_code == 200
+    c_cats = {m["category"] for m in client.get("/api/messages", headers=buyer_headers).get_json()["messages"]}
+    assert {"preorder_booking", "preorder_confirmed"} <= c_cats
+
+    # 6. Mark single & all messages read
+    c_msgs = client.get("/api/messages", headers=buyer_headers).get_json()["messages"]
+    assert client.patch(f"/api/messages/{c_msgs[0]['id']}/read", headers=buyer_headers).status_code == 200
+    assert client.post("/api/messages/read-all", headers=buyer_headers).status_code == 200
+    assert client.get("/api/messages", headers=buyer_headers).get_json()["unread_count"] == 0
+
+
+def test_live_order_tracking_delivery_stages_and_branded_whatsapp(client, seeded, monkeypatch):
+    import messaging as messaging_module
+
+    vendor_headers = login(client, "9000000000", "vendorpass")
+    buyer_headers = login(client, "9000000001", "buyerpass")
+
+    monkeypatch.setenv("PUBLIC_APP_URL", "https://veggie.example.com")
+    monkeypatch.setenv("WHATSAPP_BUSINESS_NAME", "Veggie Vendor")
+    monkeypatch.setenv("WHATSAPP_TOKEN", "wa_test_token")
+    monkeypatch.setenv("WHATSAPP_PHONE_NUMBER_ID", "123456789")
+
+    wa_sent = []
+
+    def _fake_wa(phone_e164, *, brand_name, title, body, tracking_url=None):
+        wa_sent.append({
+            "phone": phone_e164,
+            "brand": brand_name,
+            "title": title,
+            "body": body,
+            "tracking_url": tracking_url,
+        })
+        return True
+
+    monkeypatch.setattr(messaging_module, "_send_whatsapp_cloud_message", _fake_wa)
+
+    # Stock a product & create a delivery order
+    assert client.post(
+        f"/api/vendors/{seeded['vendor_id']}/catalog",
+        headers=vendor_headers,
+        json={"product_id": seeded["product_id"], "price": 50, "stock": 10, "available": True},
+    ).status_code == 201
+
+    order_resp = client.post(
+        "/api/orders",
+        headers=buyer_headers,
+        json={
+            "buyer_id": seeded["buyer_id"],
+            "vendor_id": seeded["vendor_id"],
+            "mode": "delivery",
+            "items": [{"product_id": seeded["product_id"], "quantity": 2}],
+        },
+    )
+    assert order_resp.status_code == 201
+    order_data = order_resp.get_json()
+    order_id = order_data["id"]
+    tracking_code = order_data["tracking_code"]
+    assert tracking_code.startswith("VV")
+    assert order_data["full_tracking_url"] == f"https://veggie.example.com/track/{tracking_code}"
+    assert "https%3A//veggie.example.com/track/" in order_data["whatsapp_share_url"]
+
+    # Branded WhatsApp alerts triggered for both vendor & customer with live tracking URL
+    assert len(wa_sent) == 2
+    assert all(f"https://veggie.example.com/track/{tracking_code}" == item["tracking_url"] for item in wa_sent)
+    assert any("Veggie Vendor" in item["brand"] for item in wa_sent)
+
+    # Vendor updates delivery stage: packing -> out_for_delivery -> delivered
+    pack_resp = client.patch(
+        f"/api/orders/{order_id}/tracking",
+        headers=vendor_headers,
+        json={"stage": "packing", "note": "Packing fresh tomatoes"},
+    )
+    assert pack_resp.status_code == 200
+    assert pack_resp.get_json()["delivery_stage"] == "packing"
+
+    ofd_resp = client.patch(
+        f"/api/orders/{order_id}/tracking",
+        headers=vendor_headers,
+        json={"stage": "out_for_delivery", "note": "Rider left stall"},
+    )
+    assert ofd_resp.status_code == 200
+    assert ofd_resp.get_json()["delivery_stage"] == "out_for_delivery"
+
+    deliv_resp = client.patch(
+        f"/api/orders/{order_id}/tracking",
+        headers=vendor_headers,
+        json={"stage": "delivered", "payment_mode": "upi", "note": "Handed over at gate"},
+    )
+    assert deliv_resp.status_code == 200
+    assert deliv_resp.get_json()["status"] == "fulfilled"
+    assert deliv_resp.get_json()["delivery_stage"] == "delivered"
+
+    # Public tracking link (/api/track/<code>) works without login & shows full timeline
+    public_track = client.get(f"/api/track/{tracking_code.lower()}")
+    assert public_track.status_code == 200
+    t_json = public_track.get_json()
+    assert t_json["order_id"] == order_id
+    assert t_json["delivery_stage"] == "delivered"
+    assert t_json["tracking_note"] == "Handed over at gate"
+    stages = [ev["stage"] for ev in t_json["events"]]
+    assert stages == ["placed", "packing", "out_for_delivery", "delivered"]
+    assert "9000000000" not in str(t_json)
+    assert "9000000001" not in str(t_json)

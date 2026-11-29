@@ -6,18 +6,12 @@ import { useAuth } from "./context/AuthContext.jsx";
 import { useLanguage } from "./context/LanguageContext.jsx";
 
 export default function App() {
-  const { auth, checkingSession, sessionError, login, logout, pushBanner, dismissPushBanner } = useAuth();
+  const { auth, checkingSession, sessionError, login, logout } = useAuth();
   const { t } = useLanguage();
 
   return (
     <div className="app-shell">
       <AppHeader user={auth?.user} onLogout={logout} />
-      {pushBanner && (
-        <div className="status-message success" role="status" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
-          <span><strong>{pushBanner.title}</strong>{pushBanner.body ? ` — ${pushBanner.body}` : ""}</span>
-          <button type="button" className="ghost small" onClick={dismissPushBanner}>✕</button>
-        </div>
-      )}
       {checkingSession ? (
         <div className="loading-state" role="status">
           <span className="loading-spinner" aria-hidden="true" />

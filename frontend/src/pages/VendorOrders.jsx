@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, formatINR, todayISO } from "../api.js";
+import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 
 export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
   const { lang, t } = useLanguage();
+  const { refreshMessages } = useAuth();
   const [orders, setOrders] = useState([]);
   const [demandRequests, setDemandRequests] = useState([]);
   const [transactions, setTransactions] = useState([]);
@@ -47,9 +51,27 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
       await api.updateOrderStatus(orderId, status, extra);
       setNotice(t("orders.statusUpdated", { id: orderId, status: t(`orders.status.${status}`) }));
       await load();
+      refreshMessages?.();
       if (onOrderChange) await onOrderChange();
     } catch (updateError) {
       setError(updateError.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleOrderTracking(orderId, stage, note = "") {
+    setError(null);
+    setNotice(null);
+    setBusyId(`order-${orderId}`);
+    try {
+      await api.updateOrderTracking(orderId, { stage, ...(note ? { note } : {}) });
+      setNotice(t("tracking.updatedNotice", { id: orderId, stage: t(`tracking.stage.${stage}`) }));
+      await load();
+      refreshMessages?.();
+      if (onOrderChange) await onOrderChange();
+    } catch (trackError) {
+      setError(trackError.message);
     } finally {
       setBusyId(null);
     }
@@ -63,6 +85,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
       await api.confirmDemand(requestId, tokenPaid);
       setNotice(tokenPaid ? t("orders.confirmToken") : t("orders.confirm"));
       await load();
+      refreshMessages?.();
       if (onOrderChange) await onOrderChange();
     } catch (confirmError) {
       setError(confirmError.message);
@@ -85,6 +108,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
       setTxnAmount("");
       setNotice(t("orders.paymentRecorded"));
       await load();
+      refreshMessages?.();
     } catch (txnError) {
       setError(txnError.message);
     } finally {
@@ -136,6 +160,28 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                       {itemCountLabel} · {order.mode} · {formatINR(order.total_amount)}
                     </div>
                     {itemSummary && <div className="order-meta">{itemSummary}</div>}
+                    <div className="order-actions" style={{ marginTop: "6px" }}>
+                      {order.delivery_stage && (
+                        <span className="status-pill">{t(`tracking.stage.${order.delivery_stage}`)}</span>
+                      )}
+                      {order.tracking_code && (
+                        <Link className="ghost chat-speak-btn" style={{ textDecoration: "none" }} to={`/track/${order.tracking_code}`}>
+                          📍 {t("tracking.trackShort")}
+                        </Link>
+                      )}
+                      {order.whatsapp_share_url && (
+                        <a
+                          className="ghost chat-speak-btn"
+                          style={{ textDecoration: "none" }}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          href={order.whatsapp_share_url}
+                        >
+                          💬 {t("tracking.sendWhatsappUpdate")}
+                        </a>
+                      )}
+                    </div>
+                    <OrderQuickMessage orderId={order.id} />
                   </div>
                   <div className="order-actions">
                     <span className={`status-pill ${status}`}>{t(`orders.status.${status}`)}</span>
@@ -161,6 +207,27 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
                     )}
                     {status === "accepted" && (
                       <>
+                        <button
+                          className="ghost btn-compact"
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleOrderTracking(order.id, "packing")}
+                        >
+                          📦 {t("tracking.packingBtn")}
+                        </button>
+                        <button
+                          className="ghost btn-compact"
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            handleOrderTracking(
+                              order.id,
+                              order.mode === "delivery" ? "out_for_delivery" : "ready_for_pickup"
+                            )
+                          }
+                        >
+                          {order.mode === "delivery" ? `🛵 ${t("tracking.outForDeliveryBtn")}` : `🛍️ ${t("tracking.readyPickupBtn")}`}
+                        </button>
                         <button
                           className="primary btn-compact"
                           type="button"

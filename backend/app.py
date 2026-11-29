@@ -20,7 +20,8 @@ import jwt
 
 from models import (
     db, User, Vendor, Buyer, Product, DailyStock, DemandRequest,
-    Transaction, Order, OrderItem, VendorProduct, VendorPhoto, KnowledgeChunk, DeviceToken,
+    Transaction, Order, OrderItem, OrderEvent, VendorProduct, VendorPhoto, KnowledgeChunk,
+    DeviceToken, NotificationMessage,
 )
 from anomaly_detector import backtest_forecaster, detect_vendor_anomalies
 from chat_parser import parse_customer_order_message, parse_vendor_catalog_message
@@ -28,6 +29,15 @@ from demand_prediction import build_procurement_list
 from eval_harness import run_evaluation_suite
 from fcm_push import is_fcm_configured, send_push_to_tokens
 from langgraph_agent import resume_copilot, run_copilot
+from messaging import (
+    build_public_url,
+    build_whatsapp_share_url,
+    dispatch_message,
+    format_branded_alert_text,
+    format_order_items_summary,
+    get_brand_name,
+    get_messaging_channels_status,
+)
 from product_matcher import ProductMatcher
 from product_translator import translate_product_metadata
 from qr_svg import render_qr_svg
@@ -418,22 +428,131 @@ def get_bearer_token() -> str | None:
     return None
 
 
-def _notify_user_push(user_id: int | None, title: str, body: str, data: dict | None = None) -> None:
-    """Send an FCM push notification to a user's registered devices when configured."""
-    if not user_id or not is_fcm_configured():
-        return
+def _notify_user(
+    user_id: int | None,
+    *,
+    role: str,
+    category: str,
+    title: str,
+    body: str,
+    order_id: int | None = None,
+    vendor_id: int | None = None,
+    metadata: dict | None = None,
+    phone: str | None = None,
+    vendor_name: str | None = None,
+    tracking_code: str | None = None,
+    tracking_url: str | None = None,
+) -> dict | None:
+    """Persist an in-app message and send FCM push / optional WhatsApp & SMS alerts."""
     try:
-        rows = DeviceToken.query.filter_by(user_id=user_id).all()
-        tokens = [r.token for r in rows if r.token]
-        if not tokens:
-            return
-        res = send_push_to_tokens(tokens, title, body, data=data)
-        stale = res.get("unregistered_tokens") or []
-        if stale:
-            DeviceToken.query.filter(DeviceToken.token.in_(stale)).delete(synchronize_session=False)
-            db.session.commit()
+        return dispatch_message(
+            user_id,
+            role=role,
+            category=category,
+            title=title,
+            body=body,
+            order_id=order_id,
+            vendor_id=vendor_id,
+            metadata=metadata,
+            phone=phone,
+            vendor_name=vendor_name,
+            tracking_code=tracking_code,
+            tracking_url=tracking_url,
+            push_fn=send_push_to_tokens,
+            push_enabled_fn=is_fcm_configured,
+        )
     except Exception as exc:
-        app.logger.debug("FCM notification skipped: %s", exc)
+        app.logger.debug("Notification dispatch skipped: %s", exc)
+        return None
+
+
+def _ensure_order_tracking_code(order: Order) -> str:
+    if not order.tracking_code:
+        order.tracking_code = f"VV{secrets.token_hex(4).upper()}"
+        db.session.flush()
+    return order.tracking_code
+
+
+def _order_tracking_url(order: Order) -> str | None:
+    code = _ensure_order_tracking_code(order)
+    host_url = request.host_url if request else None
+    return build_public_url(f"/track/{code}", host_url=host_url)
+
+
+def _record_order_event(
+    order_id: int,
+    stage: str,
+    title: str,
+    description: str = "",
+    actor_role: str = "system",
+) -> OrderEvent:
+    ev = OrderEvent(
+        order_id=order_id,
+        stage=stage,
+        title=title[:160],
+        description=description,
+        actor_role=actor_role,
+    )
+    db.session.add(ev)
+    return ev
+
+
+def _apply_order_fulfillment(order: Order, payment_mode: str | None = None) -> None:
+    """Sync DailyStock sold quantities and optional Transaction when an order completes."""
+    vendor = db.session.get(Vendor, order.vendor_id)
+    sync_date = vendor_local_date(vendor)
+    for item in order.items:
+        entry = DailyStock.query.filter_by(
+            vendor_id=order.vendor_id,
+            product_id=item.product_id,
+            stock_date=sync_date,
+        ).first()
+        if not entry:
+            entry = DailyStock(
+                vendor_id=order.vendor_id,
+                product_id=item.product_id,
+                stock_date=sync_date,
+                purchased_qty=0,
+                unit_cost=0,
+                sold_qty=0,
+                unit_price=item.unit_price,
+            )
+            db.session.add(entry)
+        entry.sold_qty = round(float(entry.sold_qty or 0) + float(item.quantity), 2)
+        if not entry.unit_price:
+            entry.unit_price = item.unit_price
+    if payment_mode in {"upi", "cash"} and order.total_amount > 0:
+        db.session.add(
+            Transaction(
+                vendor_id=order.vendor_id,
+                buyer_id=order.buyer_id,
+                amount=order.total_amount,
+                mode=payment_mode,
+            )
+        )
+
+
+def _serialize_order_with_tracking(order: Order, viewer_role: str = "customer") -> dict:
+    payload = order.to_dict()
+    vendor = db.session.get(Vendor, order.vendor_id)
+    vendor_name = vendor.name if vendor else None
+    track_url = _order_tracking_url(order)
+    items_summary = format_order_items_summary(order.items)
+    stage_label = (order.delivery_stage or order.status or "placed").replace("_", " ").title()
+    wa_text = format_branded_alert_text(
+        brand_name=get_brand_name(vendor_name),
+        title=f"Order #{order.id} · {stage_label}",
+        body=f"{items_summary} · Total ₹{float(order.total_amount or 0):.2f}"
+        + (f" ({order.tracking_note})" if order.tracking_note else ""),
+        tracking_url=track_url,
+    )
+    target_phone = (
+        order.buyer.phone if viewer_role == "vendor" and order.buyer else (vendor.phone if vendor else None)
+    )
+    payload["vendor_name"] = vendor_name
+    payload["full_tracking_url"] = track_url
+    payload["whatsapp_share_url"] = build_whatsapp_share_url(target_phone, wa_text)
+    return payload
 
 
 def decode_jwt(token: str) -> dict | None:
@@ -1365,13 +1484,29 @@ def submit_demand_request():
     db.session.add(req_entry)
     db.session.commit()
     vendor = db.session.get(Vendor, vendor_id)
+    prod = db.session.get(Product, product_id)
+    prod_label = prod.name if prod else "produce"
     if vendor and vendor.user_id:
-        _notify_user_push(
+        _notify_user(
             vendor.user_id,
-            "New pre-order request",
-            f"{g.current_user.name} requested produce for {requested_for_date.isoformat()}",
-            data={"type": "demand", "vendor_id": vendor_id},
+            role="vendor",
+            category="preorder_new",
+            title="New pre-order request",
+            body=f"{g.current_user.name} requested {prod_label} ({quantity} {prod.unit if prod else ''}) for {requested_for_date.isoformat()}.".strip(),
+            vendor_id=vendor_id,
+            metadata={"requested_for_date": requested_for_date.isoformat(), "quantity": quantity},
+            phone=vendor.phone,
         )
+    _notify_user(
+        g.current_user.id,
+        role="customer",
+        category="preorder_booking",
+        title="Pre-order booked",
+        body=f"Sent to {vendor.name if vendor else 'vendor'}: {prod_label} ({quantity} {prod.unit if prod else ''}) for {requested_for_date.isoformat()}.".strip(),
+        vendor_id=vendor_id,
+        metadata={"requested_for_date": requested_for_date.isoformat(), "quantity": quantity},
+        phone=g.current_user.phone,
+    )
     return jsonify(req_entry.to_dict()), 201
 
 
@@ -1972,7 +2107,50 @@ def customer_chat_order():
         )
         if recent is not None:
             recent.status = "cancelled"
+            recent.delivery_stage = "cancelled"
+            recent.tracking_note = "Cancelled by customer via chat"
+            recent.tracking_updated_at = datetime.now(timezone.utc)
+            _ensure_order_tracking_code(recent)
+            _record_order_event(
+                recent.id,
+                "cancelled",
+                f"Order #{recent.id} cancelled",
+                "Cancelled by customer via chat.",
+                actor_role="customer",
+            )
             db.session.commit()
+            vendor = db.session.get(Vendor, recent.vendor_id)
+            vendor_name = vendor.name if vendor else None
+            track_url = _order_tracking_url(recent)
+            if vendor and vendor.user_id:
+                _notify_user(
+                    vendor.user_id,
+                    role="vendor",
+                    category="order_cancelled",
+                    title=f"Order #{recent.id} cancelled",
+                    body=f"{g.current_user.name} cancelled Order #{recent.id} via chat.",
+                    order_id=recent.id,
+                    vendor_id=recent.vendor_id,
+                    metadata={"status": "cancelled"},
+                    phone=vendor.phone,
+                    vendor_name=vendor_name,
+                    tracking_code=recent.tracking_code,
+                    tracking_url=track_url,
+                )
+            _notify_user(
+                g.current_user.id,
+                role="customer",
+                category="order_cancelled",
+                title=f"Order #{recent.id} cancelled",
+                body=f"Your cancellation for Order #{recent.id} with {vendor_name or 'vendor'} is confirmed.",
+                order_id=recent.id,
+                vendor_id=recent.vendor_id,
+                metadata={"status": "cancelled"},
+                phone=g.current_user.phone,
+                vendor_name=vendor_name,
+                tracking_code=recent.tracking_code,
+                tracking_url=track_url,
+            )
             return jsonify({
                 "intent": "cancel_last_order",
                 "reply": f"Cancelled your recent order #{recent.id}.",
@@ -2090,8 +2268,16 @@ def create_order():
     for vp, qty in stock_updates:
         vp.stock = round(vp.stock - qty, 2)
 
-    order = Order(vendor_id=vendor_id, buyer_id=buyer_id,
-                  total_amount=round(total, 2), mode=mode, status="pending")
+    order = Order(
+        vendor_id=vendor_id,
+        buyer_id=buyer_id,
+        total_amount=round(total, 2),
+        mode=mode,
+        status="pending",
+        delivery_stage="placed",
+        tracking_code=f"VV{secrets.token_hex(4).upper()}",
+        tracking_updated_at=datetime.now(timezone.utc),
+    )
     db.session.add(order)
     db.session.flush()
 
@@ -2099,17 +2285,51 @@ def create_order():
         oitem = OrderItem(
             order_id=order.id, product_id=oi["product_id"], quantity=oi["quantity"], unit_price=oi["unit_price"])
         db.session.add(oitem)
+    db.session.flush()
 
+    items_summary = format_order_items_summary(order.items)
+    _record_order_event(
+        order.id,
+        "placed",
+        f"Order #{order.id} placed ({mode})",
+        f"{items_summary} · Total ₹{round(total, 2):.2f}",
+        actor_role="customer",
+    )
     db.session.commit()
+
     vendor = db.session.get(Vendor, vendor_id)
+    vendor_name = vendor.name if vendor else None
+    track_url = _order_tracking_url(order)
     if vendor and vendor.user_id:
-        _notify_user_push(
+        _notify_user(
             vendor.user_id,
-            f"New order #{order.id}",
-            f"{g.current_user.name} ordered {len(order_items)} item(s) · ₹{round(total, 2):.2f}",
-            data={"type": "order", "order_id": order.id, "vendor_id": vendor_id},
+            role="vendor",
+            category="order_new",
+            title=f"New order #{order.id} ({mode})",
+            body=f"{g.current_user.name} ordered {items_summary} · ₹{round(total, 2):.2f}.",
+            order_id=order.id,
+            vendor_id=vendor_id,
+            metadata={"mode": mode, "total_amount": round(total, 2), "item_count": len(order_items)},
+            phone=vendor.phone,
+            vendor_name=vendor_name,
+            tracking_code=order.tracking_code,
+            tracking_url=track_url,
         )
-    return jsonify(order.to_dict()), 201
+    _notify_user(
+        g.current_user.id,
+        role="customer",
+        category="order_booking",
+        title=f"Booking confirmed · Order #{order.id}",
+        body=f"Order sent to {vendor_name or 'vendor'} ({mode}): {items_summary} · Total ₹{round(total, 2):.2f}. Waiting for vendor confirmation.",
+        order_id=order.id,
+        vendor_id=vendor_id,
+        metadata={"mode": mode, "total_amount": round(total, 2), "status": "pending"},
+        phone=g.current_user.phone,
+        vendor_name=vendor_name,
+        tracking_code=order.tracking_code,
+        tracking_url=track_url,
+    )
+    return jsonify(_serialize_order_with_tracking(order, viewer_role="customer")), 201
 
 
 @app.get("/api/orders")
@@ -2125,14 +2345,14 @@ def list_my_orders():
             .order_by(Order.created_at.desc())
             .all()
         )
-        return jsonify([o.to_dict() for o in orders])
+        return jsonify([_serialize_order_with_tracking(o, viewer_role="customer") for o in orders])
     if user.role == "vendor" and user.vendor_profile is not None:
         orders = (
             Order.query.filter_by(vendor_id=user.vendor_profile.id)
             .order_by(Order.created_at.desc())
             .all()
         )
-        return jsonify([o.to_dict() for o in orders])
+        return jsonify([_serialize_order_with_tracking(o, viewer_role="vendor") for o in orders])
     return jsonify({"error": "forbidden"}), 403
 
 
@@ -2151,7 +2371,12 @@ def list_vendor_orders(vendor_id):
     result, err = paginate_query(query)
     if err:
         return err
-    return jsonify(result)
+    if isinstance(result, dict) and "items" in result:
+        raw_orders = Order.query.filter_by(vendor_id=vendor_id).order_by(Order.created_at.desc()).offset((result["page"] - 1) * result["per_page"]).limit(result["per_page"]).all()
+        result["items"] = [_serialize_order_with_tracking(o, viewer_role="vendor") for o in raw_orders]
+        return jsonify(result)
+    orders = query.all()
+    return jsonify([_serialize_order_with_tracking(o, viewer_role="vendor") for o in orders])
 
 
 @app.patch("/api/orders/<int:order_id>/status")
@@ -2188,39 +2413,25 @@ def update_order_status(order_id):
             return jsonify({"error": "invalid_transition"}), 400
         was_fulfilled = order.status == "fulfilled"
         order.status = new_status
-        if new_status == "fulfilled" and not was_fulfilled:
-            vendor = db.session.get(Vendor, order.vendor_id)
-            sync_date = vendor_local_date(vendor)
-            for item in order.items:
-                entry = DailyStock.query.filter_by(
-                    vendor_id=order.vendor_id,
-                    product_id=item.product_id,
-                    stock_date=sync_date,
-                ).first()
-                if not entry:
-                    entry = DailyStock(
-                        vendor_id=order.vendor_id,
-                        product_id=item.product_id,
-                        stock_date=sync_date,
-                        purchased_qty=0,
-                        unit_cost=0,
-                        sold_qty=0,
-                        unit_price=item.unit_price,
-                    )
-                    db.session.add(entry)
-                entry.sold_qty = round(float(entry.sold_qty or 0) + float(item.quantity), 2)
-                if not entry.unit_price:
-                    entry.unit_price = item.unit_price
+        _ensure_order_tracking_code(order)
+        order.tracking_updated_at = datetime.now(timezone.utc)
+        if new_status == "accepted":
+            order.delivery_stage = "accepted"
+            _record_order_event(order.id, "accepted", f"Order #{order.id} accepted", "Vendor confirmed your order.", actor_role="vendor")
+        elif new_status == "cancelled":
+            order.delivery_stage = "cancelled"
+            _record_order_event(order.id, "cancelled", f"Order #{order.id} cancelled", "Cancelled by vendor.", actor_role="vendor")
+        elif new_status == "fulfilled" and not was_fulfilled:
+            order.delivery_stage = "delivered"
             payment_mode = data.get("payment_mode")
-            if payment_mode in {"upi", "cash"} and order.total_amount > 0:
-                db.session.add(
-                    Transaction(
-                        vendor_id=order.vendor_id,
-                        buyer_id=order.buyer_id,
-                        amount=order.total_amount,
-                        mode=payment_mode,
-                    )
-                )
+            _apply_order_fulfillment(order, payment_mode=payment_mode)
+            _record_order_event(
+                order.id,
+                "delivered",
+                f"Order #{order.id} delivered",
+                f"Completed ({order.mode})" + (f" · Paid via {payment_mode.upper()}" if payment_mode in {"upi", "cash"} else ""),
+                actor_role="vendor",
+            )
     elif user and user.role == "customer":
         if order.buyer_id is None:
             return jsonify({"error": "buyer_not_set"}), 403
@@ -2230,27 +2441,272 @@ def update_order_status(order_id):
         if order.status in {"fulfilled", "cancelled"}:
             return jsonify({"error": "invalid_transition"}), 400
         order.status = "cancelled"
+        order.delivery_stage = "cancelled"
+        order.tracking_updated_at = datetime.now(timezone.utc)
+        _ensure_order_tracking_code(order)
+        _record_order_event(order.id, "cancelled", f"Order #{order.id} cancelled", "Cancelled by customer.", actor_role="customer")
     else:
         return jsonify({"error": "authorization_required"}), 401
 
     db.session.commit()
+    vendor = db.session.get(Vendor, order.vendor_id)
+    vendor_name = vendor.name if vendor else "vendor"
+    track_url = _order_tracking_url(order)
+    payment_mode = data.get("payment_mode") if new_status == "fulfilled" else None
+
     if user and user.role == "vendor" and order.buyer and order.buyer.user_id:
-        _notify_user_push(
-            order.buyer.user_id,
-            f"Order #{order.id} {order.status}",
-            f"Your order status is now {order.status}.",
-            data={"type": "order_status", "order_id": order.id, "status": order.status},
-        )
-    elif user and user.role == "customer":
-        vendor = db.session.get(Vendor, order.vendor_id)
-        if vendor and vendor.user_id:
-            _notify_user_push(
-                vendor.user_id,
-                f"Order #{order.id} cancelled",
-                f"{g.current_user.name} cancelled their order.",
-                data={"type": "order_status", "order_id": order.id, "status": "cancelled"},
+        if order.status == "accepted":
+            _notify_user(
+                order.buyer.user_id,
+                role="customer",
+                category="order_accepted",
+                title=f"Order #{order.id} accepted",
+                body=f"{vendor_name} accepted your {order.mode} order (₹{order.total_amount:.2f}) and is preparing it.",
+                order_id=order.id,
+                vendor_id=order.vendor_id,
+                metadata={"status": "accepted", "total_amount": order.total_amount},
+                phone=order.buyer.phone,
+                vendor_name=vendor_name,
+                tracking_code=order.tracking_code,
+                tracking_url=track_url,
             )
-    return jsonify(order.to_dict())
+        elif order.status == "fulfilled":
+            _notify_user(
+                order.buyer.user_id,
+                role="customer",
+                category="order_delivered",
+                title=f"Order #{order.id} delivered",
+                body=f"Your order #{order.id} with {vendor_name} is complete ({order.mode}). Thank you for shopping!",
+                order_id=order.id,
+                vendor_id=order.vendor_id,
+                metadata={"status": "fulfilled", "total_amount": order.total_amount},
+                phone=order.buyer.phone,
+                vendor_name=vendor_name,
+                tracking_code=order.tracking_code,
+                tracking_url=track_url,
+            )
+            if payment_mode in {"upi", "cash"} and order.total_amount > 0:
+                _notify_user(
+                    order.buyer.user_id,
+                    role="customer",
+                    category="payment",
+                    title=f"Payment receipt · Order #{order.id}",
+                    body=f"Payment of ₹{order.total_amount:.2f} via {payment_mode.upper()} confirmed by {vendor_name}.",
+                    order_id=order.id,
+                    vendor_id=order.vendor_id,
+                    metadata={"amount": order.total_amount, "payment_mode": payment_mode},
+                    phone=order.buyer.phone,
+                    vendor_name=vendor_name,
+                    tracking_code=order.tracking_code,
+                    tracking_url=track_url,
+                )
+                if vendor and vendor.user_id:
+                    _notify_user(
+                        vendor.user_id,
+                        role="vendor",
+                        category="payment",
+                        title=f"Payment received · Order #{order.id}",
+                        body=f"Recorded ₹{order.total_amount:.2f} via {payment_mode.upper()} from {order.buyer.name}.",
+                        order_id=order.id,
+                        vendor_id=order.vendor_id,
+                        metadata={"amount": order.total_amount, "payment_mode": payment_mode},
+                        phone=vendor.phone,
+                        vendor_name=vendor_name,
+                        tracking_code=order.tracking_code,
+                        tracking_url=track_url,
+                    )
+        elif order.status == "cancelled":
+            _notify_user(
+                order.buyer.user_id,
+                role="customer",
+                category="order_cancelled",
+                title=f"Order #{order.id} cancelled",
+                body=f"Order #{order.id} was cancelled by {vendor_name}.",
+                order_id=order.id,
+                vendor_id=order.vendor_id,
+                metadata={"status": "cancelled"},
+                phone=order.buyer.phone,
+                vendor_name=vendor_name,
+                tracking_code=order.tracking_code,
+                tracking_url=track_url,
+            )
+    elif user and user.role == "customer":
+        if vendor and vendor.user_id:
+            _notify_user(
+                vendor.user_id,
+                role="vendor",
+                category="order_cancelled",
+                title=f"Order #{order.id} cancelled",
+                body=f"{g.current_user.name} cancelled Order #{order.id}.",
+                order_id=order.id,
+                vendor_id=order.vendor_id,
+                metadata={"status": "cancelled"},
+                phone=vendor.phone,
+                vendor_name=vendor_name,
+                tracking_code=order.tracking_code,
+                tracking_url=track_url,
+            )
+        _notify_user(
+            user.id,
+            role="customer",
+            category="order_cancelled",
+            title=f"Order #{order.id} cancelled",
+            body=f"Your cancellation for Order #{order.id} with {vendor_name} is confirmed.",
+            order_id=order.id,
+            vendor_id=order.vendor_id,
+            metadata={"status": "cancelled"},
+            phone=user.phone,
+            vendor_name=vendor_name,
+            tracking_code=order.tracking_code,
+            tracking_url=track_url,
+        )
+    return jsonify(_serialize_order_with_tracking(order, viewer_role=user.role if user else "customer"))
+
+
+@app.patch("/api/orders/<int:order_id>/tracking")
+@require_auth
+@require_role("vendor")
+def update_order_tracking(order_id):
+    """Update granular delivery tracking stage & note, notifying customer with live tracking URL."""
+    order = db.session.get(Order, order_id)
+    if order is None:
+        return jsonify({"error": "order_not_found"}), 404
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != order.vendor_id:
+        return jsonify({"error": "forbidden"}), 403
+    if order.status == "cancelled":
+        return jsonify({"error": "invalid_transition", "message": "Cannot update tracking on cancelled order"}), 400
+
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    stage = str(data.get("stage") or "").strip().lower()
+    allowed_stages = {"accepted", "packing", "out_for_delivery", "ready_for_pickup", "delivered"}
+    if stage not in allowed_stages:
+        return jsonify({"error": "invalid_stage", "message": f"stage must be one of {sorted(allowed_stages)}"}), 400
+
+    note = str(data.get("note") or "").strip()[:240] or None
+    payment_mode = data.get("payment_mode")
+
+    _ensure_order_tracking_code(order)
+    order.delivery_stage = stage
+    if note is not None:
+        order.tracking_note = note
+    order.tracking_updated_at = datetime.now(timezone.utc)
+
+    was_fulfilled = order.status == "fulfilled"
+    if order.status == "pending" and stage != "delivered":
+        order.status = "accepted"
+    elif stage == "delivered" and not was_fulfilled:
+        order.status = "fulfilled"
+        _apply_order_fulfillment(order, payment_mode=payment_mode)
+
+    stage_titles = {
+        "accepted": f"Order #{order.id} accepted",
+        "packing": f"Packing Order #{order.id}",
+        "out_for_delivery": f"Order #{order.id} out for delivery",
+        "ready_for_pickup": f"Order #{order.id} ready for pickup",
+        "delivered": f"Order #{order.id} delivered",
+    }
+    stage_bodies = {
+        "accepted": "Vendor accepted your order and will start packing soon.",
+        "packing": "Your fresh produce is being packed now.",
+        "out_for_delivery": "Your order is on the way for delivery!",
+        "ready_for_pickup": "Your order is packed and ready at the stall for pickup.",
+        "delivered": f"Order #{order.id} completed. Thank you!",
+    }
+    title = stage_titles[stage]
+    desc = note or stage_bodies[stage]
+    _record_order_event(order.id, stage, title, desc, actor_role="vendor")
+    db.session.commit()
+
+    vendor = db.session.get(Vendor, order.vendor_id)
+    vendor_name = vendor.name if vendor else "Vendor"
+    track_url = _order_tracking_url(order)
+    if order.buyer and order.buyer.user_id:
+        _notify_user(
+            order.buyer.user_id,
+            role="customer",
+            category="order_delivered" if stage == "delivered" else "delivery_update",
+            title=title,
+            body=f"{vendor_name}: {desc}",
+            order_id=order.id,
+            vendor_id=order.vendor_id,
+            metadata={"stage": stage, "status": order.status},
+            phone=order.buyer.phone,
+            vendor_name=vendor_name,
+            tracking_code=order.tracking_code,
+            tracking_url=track_url,
+        )
+        if stage == "delivered" and not was_fulfilled and payment_mode in {"upi", "cash"} and order.total_amount > 0:
+            _notify_user(
+                order.buyer.user_id,
+                role="customer",
+                category="payment",
+                title=f"Payment receipt · Order #{order.id}",
+                body=f"Payment of ₹{order.total_amount:.2f} via {payment_mode.upper()} confirmed by {vendor_name}.",
+                order_id=order.id,
+                vendor_id=order.vendor_id,
+                metadata={"amount": order.total_amount, "payment_mode": payment_mode},
+                phone=order.buyer.phone,
+                vendor_name=vendor_name,
+                tracking_code=order.tracking_code,
+                tracking_url=track_url,
+            )
+
+    return jsonify(_serialize_order_with_tracking(order, viewer_role="vendor"))
+
+
+@app.get("/api/track/<string:tracking_code>")
+def track_order_public(tracking_code):
+    """Public live order tracking & delivery timeline endpoint shared via WhatsApp links."""
+    clean_code = (tracking_code or "").strip().upper()
+    if not clean_code:
+        return jsonify({"error": "tracking_code_required"}), 400
+    order = Order.query.filter(Order.tracking_code == clean_code).first()
+    if order is None:
+        return jsonify({"error": "tracking_not_found"}), 404
+
+    vendor = db.session.get(Vendor, order.vendor_id)
+    events = (
+        OrderEvent.query.filter_by(order_id=order.id)
+        .order_by(OrderEvent.created_at.asc(), OrderEvent.id.asc())
+        .all()
+    )
+    if not events:
+        events_data = [{
+            "id": 0,
+            "order_id": order.id,
+            "stage": order.delivery_stage or "placed",
+            "title": f"Order #{order.id} ({order.status})",
+            "description": order.tracking_note or f"Mode: {order.mode}",
+            "actor_role": "system",
+            "created_at": order.created_at.isoformat() if order.created_at else None,
+        }]
+    else:
+        events_data = [e.to_dict() for e in events]
+
+    return jsonify({
+        "order_id": order.id,
+        "tracking_code": order.tracking_code,
+        "tracking_url": _order_tracking_url(order),
+        "mode": order.mode,
+        "status": order.status,
+        "delivery_stage": order.delivery_stage or ("delivered" if order.status == "fulfilled" else order.status or "placed"),
+        "tracking_note": order.tracking_note,
+        "tracking_updated_at": order.tracking_updated_at.isoformat() if order.tracking_updated_at else None,
+        "created_at": order.created_at.isoformat() if order.created_at else None,
+        "total_amount": order.total_amount,
+        "items": [it.to_dict() for it in order.items],
+        "vendor": {
+            "id": vendor.id,
+            "name": vendor.name,
+            "category": vendor.category,
+            "opening_hours": vendor.opening_hours,
+            "upi_id": vendor.upi_id,
+            "payment_qr_url": vendor.payment_qr_url,
+        } if vendor else None,
+        "events": events_data,
+    })
 
 
 @app.get("/api/vendors/<int:vendor_id>/procurement-list")
@@ -2331,6 +2787,24 @@ def confirm_demand_request(request_id):
     if data.get("token_paid"):
         req_entry.payment_status = "token_paid"
     db.session.commit()
+    if req_entry.buyer and req_entry.buyer.user_id:
+        vendor_name = g.current_user.vendor_profile.name if g.current_user.vendor_profile else "Vendor"
+        prod_name = req_entry.product.name if req_entry.product else "produce"
+        token_note = " Token UPI payment marked paid." if data.get("token_paid") else ""
+        _notify_user(
+            req_entry.buyer.user_id,
+            role="customer",
+            category="preorder_confirmed",
+            title=f"Pre-order #{req_entry.id} confirmed",
+            body=f"{vendor_name} confirmed {prod_name} ({req_entry.quantity}) for {req_entry.requested_for_date.isoformat()}.{token_note}",
+            vendor_id=req_entry.vendor_id,
+            metadata={
+                "demand_id": req_entry.id,
+                "token_paid": bool(data.get("token_paid")),
+                "requested_for_date": req_entry.requested_for_date.isoformat(),
+            },
+            phone=req_entry.buyer.phone,
+        )
     return jsonify(req_entry.to_dict())
 
 
@@ -2411,6 +2885,29 @@ def record_transaction():
     )
     db.session.add(txn)
     db.session.commit()
+    vendor = db.session.get(Vendor, vendor_id)
+    buyer = db.session.get(Buyer, buyer_id) if buyer_id else None
+    _notify_user(
+        g.current_user.id,
+        role="vendor",
+        category="payment",
+        title="Payment logged",
+        body=f"Recorded {mode.upper()} payment of ₹{amount:.2f}" + (f" from {buyer.name}." if buyer else "."),
+        vendor_id=vendor_id,
+        metadata={"transaction_id": txn.id, "amount": amount, "payment_mode": mode},
+        phone=vendor.phone if vendor else None,
+    )
+    if buyer and buyer.user_id:
+        _notify_user(
+            buyer.user_id,
+            role="customer",
+            category="payment",
+            title="Payment receipt",
+            body=f"{vendor.name if vendor else 'Vendor'} confirmed your {mode.upper()} payment of ₹{amount:.2f}.",
+            vendor_id=vendor_id,
+            metadata={"transaction_id": txn.id, "amount": amount, "payment_mode": mode},
+            phone=buyer.phone,
+        )
     return jsonify(txn.to_dict()), 201
 
 
@@ -2742,12 +3239,136 @@ def unregister_push_token():
 def push_notification_status():
     """Return FCM push notification & Cloudflare R2 storage status for the signed-in user."""
     count = DeviceToken.query.filter_by(user_id=g.current_user.id).count()
+    unread = NotificationMessage.query.filter_by(user_id=g.current_user.id, is_read=False).count()
     return jsonify({
         "fcm_configured": is_fcm_configured(),
         "registered_devices": count,
+        "unread_messages": unread,
+        "channels": get_messaging_channels_status(),
         "storage": get_storage_status(),
         "vision_enabled": is_vision_enabled(),
     })
+
+
+@app.get("/api/messages")
+@require_auth
+def list_my_messages():
+    """List persistent booking, order status, payment, and pre-order messages for the signed-in user."""
+    unread_only = str(request.args.get("unread_only", "")).strip().lower() in {"1", "true", "yes"}
+    try:
+        limit = min(max(int(request.args.get("limit", 40)), 1), 100)
+    except ValueError:
+        limit = 40
+    q = NotificationMessage.query.filter_by(user_id=g.current_user.id)
+    if unread_only:
+        q = q.filter_by(is_read=False)
+    rows = q.order_by(NotificationMessage.created_at.desc(), NotificationMessage.id.desc()).limit(limit).all()
+    unread_count = NotificationMessage.query.filter_by(user_id=g.current_user.id, is_read=False).count()
+    return jsonify({
+        "messages": [r.to_dict() for r in rows],
+        "unread_count": unread_count,
+        "channels": get_messaging_channels_status(),
+    })
+
+
+@app.patch("/api/messages/<int:msg_id>/read")
+@require_auth
+def mark_message_read(msg_id):
+    """Mark one notification message as read."""
+    row = db.session.get(NotificationMessage, msg_id)
+    if row is None:
+        return jsonify({"error": "message_not_found"}), 404
+    if row.user_id != g.current_user.id:
+        return jsonify({"error": "forbidden"}), 403
+    row.is_read = True
+    db.session.commit()
+    return jsonify(row.to_dict())
+
+
+@app.post("/api/messages/read-all")
+@require_auth
+def mark_all_messages_read():
+    """Mark all notification messages for the signed-in user as read."""
+    updated = (
+        NotificationMessage.query.filter_by(user_id=g.current_user.id, is_read=False)
+        .update({"is_read": True}, synchronize_session=False)
+    )
+    db.session.commit()
+    return jsonify({"marked_read": updated})
+
+
+@app.post("/api/messages/send")
+@require_auth
+def send_direct_order_message():
+    """Send a quick direct message linked to an order between buyer and vendor."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    text = str(data.get("message") or "").strip()
+    if not text:
+        return jsonify({"error": "message is required"}), 400
+    if len(text) > 500:
+        return jsonify({"error": "message_too_long"}), 400
+    if "order_id" not in data:
+        return jsonify({"error": "order_id is required"}), 400
+    try:
+        order_id = parse_int(data["order_id"], "order_id")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    order = db.session.get(Order, order_id)
+    if order is None:
+        return jsonify({"error": "order_not_found"}), 404
+
+    user = g.current_user
+    vendor = db.session.get(Vendor, order.vendor_id)
+    vendor_name = vendor.name if vendor else None
+    track_url = _order_tracking_url(order)
+    buyer = order.buyer
+    if user.role == "customer":
+        if not buyer or buyer.user_id != user.id:
+            return jsonify({"error": "forbidden"}), 403
+        if not vendor or not vendor.user_id:
+            return jsonify({"error": "recipient_unavailable"}), 400
+        _record_order_event(order.id, "message", f"Customer message · {user.name}", text, actor_role="customer")
+        res = _notify_user(
+            vendor.user_id,
+            role="vendor",
+            category="direct_message",
+            title=f"Message from {user.name} · Order #{order.id}",
+            body=text,
+            order_id=order.id,
+            vendor_id=order.vendor_id,
+            metadata={"sender_role": "customer", "sender_name": user.name},
+            phone=vendor.phone,
+            vendor_name=vendor_name,
+            tracking_code=order.tracking_code,
+            tracking_url=track_url,
+        )
+    elif user.role == "vendor":
+        if not user.vendor_profile or user.vendor_profile.id != order.vendor_id:
+            return jsonify({"error": "forbidden"}), 403
+        if not buyer or not buyer.user_id:
+            return jsonify({"error": "recipient_unavailable"}), 400
+        _record_order_event(order.id, "message", f"Vendor update · {vendor_name or user.name}", text, actor_role="vendor")
+        res = _notify_user(
+            buyer.user_id,
+            role="customer",
+            category="direct_message",
+            title=f"Message from {vendor_name or user.name} · Order #{order.id}",
+            body=text,
+            order_id=order.id,
+            vendor_id=order.vendor_id,
+            metadata={"sender_role": "vendor", "sender_name": vendor_name or user.name},
+            phone=buyer.phone,
+            vendor_name=vendor_name,
+            tracking_code=order.tracking_code,
+            tracking_url=track_url,
+        )
+    else:
+        return jsonify({"error": "forbidden"}), 403
+
+    return jsonify(res or {"sent": False}), 201
 
 
 @app.get("/api/storage/status")
