@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: pytest tests/ -v
+      - run: python -m pytest tests/ -v
       - name: Verify WSGI entrypoint
         env:
           DATABASE_URL: "sqlite:///:memory:"
@@ -63,6 +63,8 @@ jobs:
           distribution: "temurin"
           java-version: "21"
       - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
       - name: Build web bundle & sync Capacitor Android
