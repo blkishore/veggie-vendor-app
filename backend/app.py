@@ -45,6 +45,7 @@ from messaging import (
 )
 from product_matcher import ProductMatcher
 from product_translator import translate_product_metadata
+from produce_images import build_produce_svg, fetch_produce_image_url
 from qr_svg import render_qr_svg
 from storage import delete_photo_file, get_photo_bytes, get_storage_status, save_photo_bytes
 from vision_scanner import is_vision_enabled, scan_produce_or_bill_image
@@ -1206,6 +1207,62 @@ def get_market_price():
         return jsonify({"error": str(exc)}), 400
 
 
+def _auto_fill_listing_image_if_missing(vp: VendorProduct, product: Product | None) -> None:
+    """When no custom image was uploaded on a non-test listing, auto-resolve an internet/AI photo."""
+    if vp.image_url or product is None or app.config.get("TESTING"):
+        return
+    try:
+        info = fetch_produce_image_url(
+            product.name,
+            product.category,
+            allow_live_web=True,
+            use_ai=True,
+        )
+        resolved_url = info.get("image_url")
+        if isinstance(resolved_url, str) and resolved_url.startswith("https://"):
+            vp.image_url = resolved_url[:500]
+    except Exception:
+        pass
+
+
+@app.get("/api/produce-images/lookup")
+def lookup_produce_image():
+    """Analyze a produce item name via AI + Wikipedia/Wikimedia and return an image URL + SVG fallback."""
+    name = (request.args.get("name") or request.args.get("q") or "").strip()
+    category = (request.args.get("category") or "vegetable").strip().lower() or "vegetable"
+    if not name:
+        return jsonify({"error": "name query parameter is required"}), 400
+    allow_live = not bool(app.config.get("TESTING"))
+    info = fetch_produce_image_url(name, category, allow_live_web=allow_live, use_ai=True)
+    return jsonify(info)
+
+
+@app.get("/api/produce-image")
+def serve_produce_default_image():
+    """Serve a real produce photo redirect via Wikimedia/AI or crisp custom SVG fallback."""
+    name = (request.args.get("name") or "Fresh Produce").strip() or "Fresh Produce"
+    category = (request.args.get("category") or "vegetable").strip().lower() or "vegetable"
+    fmt = (request.args.get("format") or "auto").strip().lower()
+
+    if fmt != "svg" and not app.config.get("TESTING"):
+        try:
+            info = fetch_produce_image_url(name, category, allow_live_web=True, use_ai=True)
+            img_url = info.get("image_url")
+            if isinstance(img_url, str) and img_url.startswith("https://"):
+                resp = redirect(img_url, code=302)
+                resp.headers["Cache-Control"] = "public, max-age=86400"
+                return resp
+        except Exception:
+            pass
+
+    svg = build_produce_svg(name, category)
+    return Response(
+        svg,
+        mimetype="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 # ---------- Vendors ----------
 
 @app.get("/api/vendors/<int:vendor_id>")
@@ -2029,6 +2086,7 @@ def upsert_vendor_product(vendor_id):
         vp.image_url = uploaded_image_url
     elif "image_url" in data:
         vp.image_url = uploaded_image_url
+    _auto_fill_listing_image_if_missing(vp, db.session.get(Product, product_id))
     db.session.commit()
     vendor_obj = db.session.get(Vendor, vendor_id)
     prod_obj = db.session.get(Product, product_id)
@@ -2215,6 +2273,7 @@ def vendor_chat_catalog(vendor_id):
         else:
             vp.price = price
             vp.available = True
+        _auto_fill_listing_image_if_missing(vp, product)
         if stock is not None:
             vp.stock = stock
             daily_row = DailyStock.query.filter_by(
@@ -2458,6 +2517,7 @@ def vendor_vision_apply(vendor_id):
                 vp.available = True
                 if item_img and not vp.image_url:
                     vp.image_url = item_img
+            _auto_fill_listing_image_if_missing(vp, product)
             db.session.flush()
             saved_catalog.append(vp.to_dict())
 

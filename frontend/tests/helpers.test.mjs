@@ -27,6 +27,11 @@ import {
 } from "../src/utils/appUpdate.js";
 import { mergeAndSortVendors } from "../src/utils/vendorList.js";
 import { fallbackBackPath, getNavConfig } from "../src/utils/navigation.js";
+import {
+  buildDefaultProduceImagePath,
+  handleProduceImageError,
+  resolveProduceImageUrl,
+} from "../src/utils/produceImage.js";
 
 test("todayISO formats YYYY-MM-DD in local time", () => {
   const today = todayISO(0);
@@ -283,4 +288,35 @@ test("navigation helpers provide persistent tabs, menu drawer links, and smart b
   assert.equal(translate("en", "nav.menu"), "Menu");
   assert.equal(translate("ta", "nav.profile").length > 0, true);
   assert.equal(translate("hi", "footer.tagline").length > 0, true);
+});
+
+test("produceImage resolves default and fallback image URLs for every item", () => {
+  const resolveUrl = (url) =>
+    url.startsWith("/api/") ? `https://veggie.example${url}` : url;
+
+  // Item without custom photo falls back automatically to produce image endpoint
+  const defaultPath = buildDefaultProduceImagePath({ product_name: "Onion", category: "vegetable" });
+  assert.equal(defaultPath, "/api/produce-image?name=Onion&category=vegetable");
+  assert.equal(
+    resolveProduceImageUrl({ product_name: "Onion", category: "vegetable" }, resolveUrl),
+    "https://veggie.example/api/produce-image?name=Onion&category=vegetable"
+  );
+
+  // Explicit vendor uploaded photo still takes priority
+  assert.equal(
+    resolveProduceImageUrl(
+      { product_name: "Onion", image_url: "/api/uploads/my_onion.jpg" },
+      resolveUrl
+    ),
+    "https://veggie.example/api/uploads/my_onion.jpg"
+  );
+
+  // Error fallback swaps once to guaranteed SVG variant
+  const img = { src: "https://broken.example/img.jpg", dataset: {} };
+  handleProduceImageError({ currentTarget: img }, { product_name: "Onion", category: "vegetable" }, resolveUrl);
+  assert.equal(img.dataset.fallbackApplied, "1");
+  assert.equal(
+    img.src,
+    "https://veggie.example/api/produce-image?name=Onion&category=vegetable&format=svg"
+  );
 });

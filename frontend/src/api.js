@@ -336,6 +336,13 @@ export const api = {
     if (unit) qs.set("unit", unit);
     return request(`/market-prices?${qs.toString()}`);
   },
+  lookupProduceImage: (name, category = "vegetable") => {
+    const qs = new URLSearchParams({
+      name: String(name || ""),
+      category: String(category || "vegetable"),
+    });
+    return request(`/produce-images/lookup?${qs.toString()}`);
+  },
   resolveAssetUrl: (url) => {
     if (!url) return "";
     if (url.startsWith("http://") || url.startsWith("https://")) return url;

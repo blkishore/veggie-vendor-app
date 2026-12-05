@@ -6,6 +6,7 @@ import SpeechControls, { useSpeechSettings } from "../components/SpeechControls.
 import VendorCatalogChatCard from "../components/VendorCatalogChatCard.jsx";
 import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import { compressImageFile } from "../utils/imageCompress.js";
+import { handleProduceImageError, resolveProduceImageUrl } from "../utils/produceImage.js";
 
 const NEW_PRODUCT_VALUE = "__new__";
 
@@ -36,6 +37,7 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
   const [cardEdits, setCardEdits] = useState({});
   const [savingCardId, setSavingCardId] = useState(null);
   const [fetchingPrice, setFetchingPrice] = useState(false);
+  const [fetchingImage, setFetchingImage] = useState(false);
   const [priceHint, setPriceHint] = useState("");
   const cardTimersRef = useRef({});
   const dirtyCardsRef = useRef({});
@@ -52,11 +54,28 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
   const [visionScannedImageUrl, setVisionScannedImageUrl] = useState("");
   const [visionItems, setVisionItems] = useState([]);
 
+  const selectedMasterProduct = useMemo(
+    () => products.find((p) => String(p.id) === String(form.product_id)) || null,
+    [products, form.product_id]
+  );
+
+  const previewTargetItem = useMemo(() => {
+    const nm = form.product_id === NEW_PRODUCT_VALUE ? form.new_name.trim() : selectedMasterProduct?.name || "";
+    if (!nm) return null;
+    const cat = form.product_id === NEW_PRODUCT_VALUE ? form.new_category : selectedMasterProduct?.category || "vegetable";
+    return {
+      name: nm,
+      category: cat,
+      default_image_url: selectedMasterProduct?.default_image_url,
+    };
+  }, [form.product_id, form.new_name, form.new_category, selectedMasterProduct]);
+
   const previewUrl = useMemo(() => {
     if (selectedFile) return URL.createObjectURL(selectedFile);
     if (form.image_url) return api.resolveAssetUrl(form.image_url);
+    if (previewTargetItem) return resolveProduceImageUrl(previewTargetItem, api.resolveAssetUrl);
     return "";
-  }, [selectedFile, form.image_url]);
+  }, [selectedFile, form.image_url, previewTargetItem]);
 
   useEffect(() => {
     return () => {
@@ -98,6 +117,27 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
     setForm(initialForm);
     setSelectedFile(null);
     setPriceHint("");
+  }
+
+  async function handleAutoFindImage() {
+    const isCustom = form.product_id === NEW_PRODUCT_VALUE;
+    const nm = isCustom ? form.new_name.trim() : selectedMasterProduct?.name || "";
+    const cat = isCustom ? form.new_category : selectedMasterProduct?.category || "vegetable";
+    if (!nm) return;
+    setFetchingImage(true);
+    setError(null);
+    try {
+      const info = await api.lookupProduceImage(nm, cat);
+      const picked = info?.image_url || info?.default_image_url || "";
+      if (picked) {
+        setSelectedFile(null);
+        setForm((prev) => ({ ...prev, image_url: picked }));
+      }
+    } catch (lookupErr) {
+      setError(lookupErr.message);
+    } finally {
+      setFetchingImage(false);
+    }
   }
 
   async function suggestMarketPrice(name, unit, forceOverwrite = false) {
@@ -728,6 +768,14 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                   style={{ display: "none" }}
                 />
               </label>
+              <button
+                type="button"
+                className="ghost"
+                disabled={saving || fetchingImage || (!selectedMasterProduct && !form.new_name.trim())}
+                onClick={handleAutoFindImage}
+              >
+                {fetchingImage ? t("common.pleaseWait") : `🌐 ${t("products.autoFindImage")}`}
+              </button>
               {(selectedFile || form.image_url) && (
                 <button
                   className="ghost"
@@ -755,7 +803,21 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
               <span className="small-note">{t("products.imageSelected", { name: selectedFile.name })}</span>
             )}
             {previewUrl && (
-              <img className="upload-preview" src={previewUrl} alt={form.new_name || "Product preview"} />
+              <>
+                <img
+                  className="upload-preview"
+                  src={previewUrl}
+                  alt={form.new_name || selectedMasterProduct?.name || "Product preview"}
+                  onError={(event) => {
+                    if (previewTargetItem) {
+                      handleProduceImageError(event, previewTargetItem, api.resolveAssetUrl);
+                    }
+                  }}
+                />
+                {!selectedFile && !form.image_url && (
+                  <span className="small-note">{t("products.defaultImageNote")}</span>
+                )}
+              </>
             )}
           </div>
 
@@ -825,14 +887,13 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                   const isCardSaving = savingCardId === item.id;
                   return (
                     <article key={item.id} className="product-card">
-                      {item.image_url && (
-                        <img
-                          className="product-thumb"
-                          src={api.resolveAssetUrl(item.image_url)}
-                          alt={getLocalizedName(item, lang)}
-                          loading="lazy"
-                        />
-                      )}
+                      <img
+                        className="product-thumb"
+                        src={resolveProduceImageUrl(item, api.resolveAssetUrl)}
+                        alt={getLocalizedName(item, lang)}
+                        loading="lazy"
+                        onError={(event) => handleProduceImageError(event, item, api.resolveAssetUrl)}
+                      />
                       <div>
                         <div className="product-name heading-with-hint">
                           <span>{getLocalizedName(item, lang)}</span>

@@ -11,6 +11,7 @@ import SupportFeedbackPanel from "../components/SupportFeedbackPanel.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useCustomerCart } from "../context/CustomerCartContext.jsx";
 import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
+import { handleProduceImageError, resolveProduceImageUrl } from "../utils/produceImage.js";
 import { startVoiceCapture } from "../utils/voice.js";
 
 export default function BuyerList({ buyerId, buyerName }) {
@@ -609,14 +610,13 @@ export default function BuyerList({ buyerId, buyerName }) {
                       key={product.product_id}
                       className={`product-card modern-product-card${quantity > 0 ? " in-cart" : ""}`}
                     >
-                      {product.image_url && (
-                        <img
-                          className="product-thumb"
-                          src={api.resolveAssetUrl(product.image_url)}
-                          alt={getLocalizedName(product, lang)}
-                          loading="lazy"
-                        />
-                      )}
+                      <img
+                        className="product-thumb"
+                        src={resolveProduceImageUrl(product, api.resolveAssetUrl)}
+                        alt={getLocalizedName(product, lang)}
+                        loading="lazy"
+                        onError={(event) => handleProduceImageError(event, product, api.resolveAssetUrl)}
+                      />
                       <div>
                         <div className="product-card-badges">
                           <span className="status-pill">

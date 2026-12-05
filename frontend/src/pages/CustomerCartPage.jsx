@@ -4,6 +4,7 @@ import { api, formatINR } from "../api.js";
 import OrderStepper from "../components/OrderStepper.jsx";
 import { useCustomerCart } from "../context/CustomerCartContext.jsx";
 import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
+import { handleProduceImageError, resolveProduceImageUrl } from "../utils/produceImage.js";
 
 export default function CustomerCartPage() {
   const { lang, t } = useLanguage();
@@ -97,17 +98,13 @@ export default function CustomerCartPage() {
                   <article key={item.product_id} className="cart-item-card">
                     <div className="cart-item-top">
                       <div className="cart-item-media">
-                        {item.image_url ? (
-                          <img
-                            src={api.resolveAssetUrl(item.image_url)}
-                            alt={getLocalizedName(item, lang)}
-                            className="cart-item-thumb"
-                          />
-                        ) : (
-                          <span className="cart-item-emoji" aria-hidden="true">
-                            {item.category === "fruits" ? "🍎" : item.category === "essentials" ? "🥚" : "🥬"}
-                          </span>
-                        )}
+                        <img
+                          src={resolveProduceImageUrl(item, api.resolveAssetUrl)}
+                          alt={getLocalizedName(item, lang)}
+                          className="cart-item-thumb"
+                          loading="lazy"
+                          onError={(event) => handleProduceImageError(event, item, api.resolveAssetUrl)}
+                        />
                         <div>
                           <div className="product-name">{getLocalizedName(item, lang)}</div>
                           <div className="order-meta">

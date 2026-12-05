@@ -7,9 +7,16 @@ string change in app.py (see the DATABASE_URL env var).
 """
 from datetime import date, datetime, timezone
 import secrets
+from urllib.parse import quote_plus
 from flask_sqlalchemy import SQLAlchemy
 
 db = SQLAlchemy()
+
+
+def default_produce_image_url(name: str | None, category: str | None = "vegetable") -> str:
+    clean_name = (name or "Produce").strip() or "Produce"
+    clean_cat = (category or "vegetable").strip().lower() or "vegetable"
+    return f"/api/produce-image?name={quote_plus(clean_name)}&category={quote_plus(clean_cat)}"
 
 
 class User(db.Model):
@@ -127,6 +134,7 @@ class Product(db.Model):
     category = db.Column(db.String(40), default="vegetable")
 
     def to_dict(self):
+        cat = self.category or "vegetable"
         return {
             "id": self.id,
             "name": self.name,
@@ -134,7 +142,8 @@ class Product(db.Model):
             "name_hi": self.name_hi,
             "common_spellings": self.common_spellings,
             "unit": self.unit,
-            "category": self.category or "vegetable",
+            "category": cat,
+            "default_image_url": default_produce_image_url(self.name, cat),
         }
 
 
@@ -157,19 +166,24 @@ class VendorProduct(db.Model):
     product = db.relationship("Product")
 
     def to_dict(self):
+        prod_name = self.product.name if self.product else None
+        cat = (self.product.category if self.product else None) or "vegetable"
+        default_url = default_produce_image_url(prod_name, cat)
         return {
             "id": self.id,
             "vendor_id": self.vendor_id,
             "product_id": self.product_id,
-            "product_name": self.product.name if self.product else None,
+            "product_name": prod_name,
             "product_name_ta": self.product.name_ta if self.product else None,
             "product_name_hi": self.product.name_hi if self.product else None,
             "unit": self.product.unit if self.product else "unit",
-            "category": (self.product.category if self.product else None) or "vegetable",
+            "category": cat,
             "price": self.price,
             "available": bool(self.available),
             "stock": self.stock,
             "image_url": self.image_url,
+            "default_image_url": default_url,
+            "effective_image_url": self.image_url or default_url,
         }
 
 
