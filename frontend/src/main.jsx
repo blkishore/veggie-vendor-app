@@ -3,29 +3,38 @@ import ReactDOM from "react-dom/client";
 import { Capacitor } from "@capacitor/core";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
-// Native Android APK assets are bundled locally; clear any stale WebView service worker caches across APK updates.
-if (
-  typeof window !== "undefined" &&
-  typeof Capacitor?.isNativePlatform === "function" &&
-  Capacitor.isNativePlatform()
-) {
+// Clear stale Workbox service workers/caches in both native APK and Web (so browsers never serve outdated precached UI).
+if (typeof window !== "undefined") {
+  const isNative =
+    typeof Capacitor?.isNativePlatform === "function" && Capacitor.isNativePlatform();
+  const isDev = Boolean(import.meta.env?.DEV);
+
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.getRegistrations().then((regs) => {
-      regs.forEach((reg) => reg.unregister());
-    }).catch(() => {});
+    if (isNative || isDev) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        Promise.all(regs.map((reg) => reg.unregister())).then((results) => {
+          if (hadController && results.some(Boolean)) {
+            window.location.reload();
+          }
+        });
+      }).catch(() => {});
+    } else {
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      });
+    }
   }
   if ("caches" in window) {
     caches.keys().then((keys) => {
-      keys.forEach((key) => caches.delete(key));
+      keys
+        .filter((key) => isNative || isDev || key.includes("workbox") || key.includes("precache"))
+        .forEach((key) => caches.delete(key));
     }).catch(() => {});
   }
-} else if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-  let refreshing = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (refreshing) return;
-    refreshing = true;
-    window.location.reload();
-  });
 }
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { LanguageProvider } from "./context/LanguageContext.jsx";
@@ -71,6 +80,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
           </Route>
           <Route path="/track/:trackingCode" element={<TrackOrderPage />} />
           <Route path="/profile" element={<ProfileRoute />} />
+          <Route path="/account" element={<ProfileRoute />} />
           <Route path="/support" element={<SupportPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

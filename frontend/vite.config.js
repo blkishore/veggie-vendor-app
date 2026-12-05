@@ -44,6 +44,7 @@ export default defineConfig({
       ? [cleanupServiceWorkerPlugin()]
       : [
           VitePWA({
+      selfDestroying: true,
       registerType: "autoUpdate",
       manifest: {
         name: "Veggie Vendor App",
