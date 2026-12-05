@@ -19,6 +19,13 @@ if (
       keys.forEach((key) => caches.delete(key));
     }).catch(() => {});
   }
+} else if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
 }
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { LanguageProvider } from "./context/LanguageContext.jsx";
@@ -30,6 +37,7 @@ import CustomerPage from "./pages/CustomerPage.jsx";
 import CustomerCartPage from "./pages/CustomerCartPage.jsx";
 import CustomerPaymentPage from "./pages/CustomerPaymentPage.jsx";
 import CustomerBillPage from "./pages/CustomerBillPage.jsx";
+import ProfileRoute from "./pages/ProfileRoute.jsx";
 import TrackOrderPage from "./pages/TrackOrderPage.jsx";
 import SupportPage from "./pages/SupportPage.jsx";
 import "./index.css";
@@ -62,6 +70,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
             <Route path="*" element={<Navigate to="main" replace />} />
           </Route>
           <Route path="/track/:trackingCode" element={<TrackOrderPage />} />
+          <Route path="/profile" element={<ProfileRoute />} />
           <Route path="/support" element={<SupportPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

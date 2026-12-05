@@ -90,6 +90,10 @@ export default defineConfig({
         ],
       },
       workbox: {
+        cleanupOutdatedCaches: true,
+        skipWaiting: true,
+        clientsClaim: true,
+        navigateFallbackDenylist: [/^\/api/, /^\/agent/, /^\/mcp/],
         globPatterns: ["**/*.{js,css,html,png,svg,ico,json}"],
       },
     }),

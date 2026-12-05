@@ -266,16 +266,18 @@ test("navigation helpers provide persistent tabs, menu drawer links, and smart b
   assert.equal(fallbackBackPath("/customer/bill", "customer"), "/customer/main");
   assert.equal(fallbackBackPath("/customer/payment", "customer"), "/customer/cart");
   assert.equal(fallbackBackPath("/vendor/orders", "vendor"), "/vendor/overview");
+  assert.equal(fallbackBackPath("/profile", "customer"), "/customer/main");
+  assert.equal(fallbackBackPath("/profile", "vendor"), "/vendor/overview");
   assert.equal(fallbackBackPath("/support", "vendor"), "/vendor/overview");
 
   const customerNav = getNavConfig("customer");
   assert.equal(customerNav.bottomTabs.some((item) => item.action === "menu"), true);
-  assert.equal(customerNav.bottomTabs.some((item) => item.action === "profile"), true);
-  assert.equal(customerNav.drawerLinks.length, 6);
+  assert.equal(customerNav.bottomTabs.some((item) => item.to === "/profile"), true);
+  assert.equal(customerNav.drawerLinks.length, 7);
 
   const vendorNav = getNavConfig("vendor");
   assert.equal(vendorNav.bottomTabs.some((item) => item.action === "menu"), true);
-  assert.equal(vendorNav.bottomTabs.some((item) => item.action === "profile"), true);
+  assert.equal(vendorNav.bottomTabs.some((item) => item.to === "/profile"), true);
   assert.equal(vendorNav.drawerLinks.some((item) => item.id === "settings"), true);
 
   assert.equal(translate("en", "nav.menu"), "Menu");

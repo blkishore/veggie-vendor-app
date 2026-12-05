@@ -190,11 +190,19 @@ export default function AppHeader({ user, onLogout }) {
 
                     <div className="profile-popover-links">
                       <Link
+                        to="/profile"
+                        className={`drawer-link${pathname === "/profile" ? " active" : ""}`}
+                        onClick={() => setProfileOpen(false)}
+                      >
+                        <span>👤 {t("nav.profile")} &amp; {t("auth.changePassword")}</span>
+                        <span aria-hidden="true">→</span>
+                      </Link>
+                      <Link
                         to="/"
                         className="drawer-link"
                         onClick={() => setProfileOpen(false)}
                       >
-                        <span>🏠 {t("nav.home")} &amp; {t("profile.account")}</span>
+                        <span>🏠 {t("nav.home")}</span>
                         <span aria-hidden="true">→</span>
                       </Link>
                       <Link
@@ -453,7 +461,9 @@ export default function AppHeader({ user, onLogout }) {
                 className={`app-footer-tab${active ? " active" : ""}`}
                 aria-current={active ? "page" : undefined}
               >
-                <span className="footer-tab-icon" aria-hidden="true">{tab.icon}</span>
+                <span className="footer-tab-icon" aria-hidden="true">
+                  {tab.id === "profile" && user ? initials : tab.icon}
+                </span>
                 <span className="footer-tab-label">{t(tab.labelKey)}</span>
               </Link>
             );
