@@ -13,7 +13,6 @@ import SupportFeedbackPanel from "../components/SupportFeedbackPanel.jsx";
 export default function VendorDashboard({
   vendorId,
   vendorName,
-  onBack,
   user,
   profile,
   activeTab = "overview",
@@ -74,11 +73,10 @@ export default function VendorDashboard({
         navigate(`/vendor/${tab}`);
       }}
     >
-      <div className="section-header">
+      <div className="section-header" style={{ marginBottom: "14px" }}>
         <div>
           <h3 className="muted-title">{t("dashboard.subtitle")}</h3>
         </div>
-        {onBack && <button className="ghost" type="button" onClick={onBack}>{t("dashboard.back")}</button>}
       </div>
 
       {error && <div className="status-message error" role="alert">{error}</div>}

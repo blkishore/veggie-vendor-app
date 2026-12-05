@@ -1,12 +1,12 @@
 import { useLanguage } from "../context/LanguageContext.jsx";
 
 const items = [
-  ["overview", "nav.overview"],
-  ["orders", "nav.orders"],
-  ["products", "nav.products"],
-  ["gallery", "nav.gallery"],
-  ["settings", "nav.settings"],
-  ["support", "nav.support"],
+  ["overview", "nav.overview", "📊"],
+  ["orders", "nav.orders", "📦"],
+  ["products", "nav.products", "🥕"],
+  ["gallery", "nav.gallery", "🖼️"],
+  ["settings", "nav.settings", "⚙️"],
+  ["support", "nav.support", "💬"],
 ];
 
 export default function Sidebar({ activeTab, onNavigate }) {
@@ -14,16 +14,10 @@ export default function Sidebar({ activeTab, onNavigate }) {
 
   return (
     <aside className="sidebar">
-      <div className="brand">
-        <div className="logo" aria-hidden="true">🥬</div>
-        <div>
-          <div className="brand-title">{t("app.title")}</div>
-          <div className="brand-sub">{t("nav.workspaceSub")}</div>
-        </div>
-      </div>
+      <div className="sidebar-section-label">{t("nav.workspaceSub")}</div>
 
       <nav className="nav" aria-label={t("role.vendorTitle")}>
-        {items.map(([id, labelKey]) => (
+        {items.map(([id, labelKey, icon]) => (
           <button
             key={id}
             className={`nav-item${activeTab === id ? " active" : ""}`}
@@ -31,7 +25,8 @@ export default function Sidebar({ activeTab, onNavigate }) {
             aria-current={activeTab === id ? "page" : undefined}
             onClick={() => onNavigate(id)}
           >
-            {t(labelKey)}
+            <span aria-hidden="true">{icon}</span>
+            <span>{t(labelKey)}</span>
           </button>
         ))}
       </nav>

@@ -29,7 +29,6 @@ export default function VendorPage({ activeTab = "overview" }) {
       user={auth.user}
       profile={vendor}
       activeTab={activeTab}
-      onBack={() => navigate("/")}
     />
   );
 }

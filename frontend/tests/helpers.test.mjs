@@ -26,6 +26,7 @@ import {
   getNativeAppInfo,
 } from "../src/utils/appUpdate.js";
 import { mergeAndSortVendors } from "../src/utils/vendorList.js";
+import { fallbackBackPath, getNavConfig } from "../src/utils/navigation.js";
 
 test("todayISO formats YYYY-MM-DD in local time", () => {
   const today = todayISO(0);
@@ -259,4 +260,25 @@ test("mergeAndSortVendors preserves all DB vendors and ranks nearby first", () =
   assert.equal(merged[1].id, 4);
   assert.equal(merged[2].id, 1);
   assert.equal(merged[3].id, 2);
+});
+
+test("navigation helpers provide persistent tabs, menu drawer links, and smart back paths", () => {
+  assert.equal(fallbackBackPath("/customer/bill", "customer"), "/customer/main");
+  assert.equal(fallbackBackPath("/customer/payment", "customer"), "/customer/cart");
+  assert.equal(fallbackBackPath("/vendor/orders", "vendor"), "/vendor/overview");
+  assert.equal(fallbackBackPath("/support", "vendor"), "/vendor/overview");
+
+  const customerNav = getNavConfig("customer");
+  assert.equal(customerNav.bottomTabs.some((item) => item.action === "menu"), true);
+  assert.equal(customerNav.bottomTabs.some((item) => item.action === "profile"), true);
+  assert.equal(customerNav.drawerLinks.length, 6);
+
+  const vendorNav = getNavConfig("vendor");
+  assert.equal(vendorNav.bottomTabs.some((item) => item.action === "menu"), true);
+  assert.equal(vendorNav.bottomTabs.some((item) => item.action === "profile"), true);
+  assert.equal(vendorNav.drawerLinks.some((item) => item.id === "settings"), true);
+
+  assert.equal(translate("en", "nav.menu"), "Menu");
+  assert.equal(translate("ta", "nav.profile").length > 0, true);
+  assert.equal(translate("hi", "footer.tagline").length > 0, true);
 });
