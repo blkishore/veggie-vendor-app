@@ -51,18 +51,19 @@ export default function RoleSelector({ user, profile }) {
           <div>
             <div className="role-icon" aria-hidden="true">🧭</div>
             <h3>{t("nav.home")} &amp; {t("nav.menu")}</h3>
-            <div className="button-row" style={{ marginTop: "12px", gap: "8px", flexWrap: "wrap" }}>
-              {quickShortcuts.map((item) => (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  className="ghost btn-compact"
-                  style={{ textDecoration: "none" }}
-                >
-                  {item.icon} {item.label}
-                </Link>
-              ))}
-            </div>
+            <p>{t("nav.sidebarFooter")}</p>
+          </div>
+          <div className="button-row" style={{ gap: "8px", flexWrap: "wrap", width: "100%" }}>
+            {quickShortcuts.map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                className="ghost btn-compact"
+                style={{ textDecoration: "none" }}
+              >
+                {item.icon} {item.label}
+              </Link>
+            ))}
           </div>
         </section>
       </div>
