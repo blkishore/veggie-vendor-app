@@ -1,25 +1,45 @@
 import { isNativePushSupported } from "./pushNotifications.js";
 
+function readNativeBridgeBuild() {
+  if (typeof window === "undefined") return 0;
+  try {
+    const val = window.VeggieNativeApp?.getBuildNumber?.();
+    const parsed = Number.parseInt(String(val ?? "").trim(), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function readNativeBridgeVersion() {
+  if (typeof window === "undefined") return "";
+  try {
+    return String(window.VeggieNativeApp?.getVersionName?.() ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
 export function getCurrentAppBuild(rawBuild) {
-  const src =
-    rawBuild !== undefined
-      ? rawBuild
-      : typeof import.meta !== "undefined"
-        ? import.meta.env?.VITE_APP_BUILD
-        : undefined;
+  if (rawBuild !== undefined) {
+    const explicit = Number.parseInt(String(rawBuild ?? "").trim(), 10);
+    return Number.isFinite(explicit) && explicit > 0 ? explicit : 0;
+  }
+  const src = typeof import.meta !== "undefined" ? import.meta.env?.VITE_APP_BUILD : undefined;
   const parsed = Number.parseInt(String(src ?? "").trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  const jsBuild = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  return Math.max(jsBuild, readNativeBridgeBuild());
 }
 
 export function getCurrentAppVersion(rawVersion) {
-  const src =
-    rawVersion !== undefined
-      ? rawVersion
-      : typeof import.meta !== "undefined"
-        ? import.meta.env?.VITE_APP_VERSION
-        : undefined;
+  if (rawVersion !== undefined) {
+    const cleaned = String(rawVersion ?? "").trim();
+    return cleaned || "1.0";
+  }
+  const nativeVer = readNativeBridgeVersion();
+  const src = typeof import.meta !== "undefined" ? import.meta.env?.VITE_APP_VERSION : undefined;
   const cleaned = String(src ?? "").trim();
-  return cleaned || "1.0";
+  return nativeVer || cleaned || "1.0";
 }
 
 export function evaluateUpdateAvailable(

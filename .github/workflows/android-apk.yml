@@ -128,15 +128,6 @@ jobs:
           name: veggie-vendor-apk
           path: frontend/android/veggie-vendor.apk
 
-      - name: Tag versioned release in Git
-        if: github.ref == 'refs/heads/main' && inputs.publish_release == true
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          TAG="v${{ steps.meta.outputs.app_version }}"
-          git tag -f "$TAG"
-          git push origin "refs/tags/$TAG" --force
-
       - name: Publish downloadable GitHub Release
         if: github.ref == 'refs/heads/main' && inputs.publish_release == true
         uses: softprops/action-gh-release@v2
@@ -150,3 +141,13 @@ jobs:
             Enable "Install unknown apps" on Android if prompted when installing.
           files: frontend/android/veggie-vendor.apk
           overwrite_files: true
+
+      - name: Tag versioned release in Git
+        if: github.ref == 'refs/heads/main' && inputs.publish_release == true
+        continue-on-error: true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TAG="v${{ steps.meta.outputs.app_version }}"
+          git tag -f "$TAG"
+          git push origin "refs/tags/$TAG" --force

@@ -140,6 +140,29 @@ test("appUpdate helpers detect newer server build and enforce min_supported_buil
   assert.equal(getCurrentAppBuild(""), 0);
   assert.equal(getCurrentAppVersion("1.0.42"), "1.0.42");
 
+  // Native Android bridge provides build/version when running inside APK
+  const prevWin = globalThis.window;
+  globalThis.window = {
+    VeggieNativeApp: {
+      getBuildNumber: () => 25,
+      getVersionName: () => "1.1.25",
+    },
+  };
+  try {
+    assert.equal(getCurrentAppBuild(), 25);
+    assert.equal(getCurrentAppVersion(), "1.1.25");
+    assert.equal(
+      evaluateUpdateAvailable({ latest_build: 25, latest_version: "1.1.25" }, { isNative: true }).updateAvailable,
+      false
+    );
+    assert.equal(
+      evaluateUpdateAvailable({ latest_build: 26, latest_version: "1.1.26" }, { isNative: true }).updateAvailable,
+      true
+    );
+  } finally {
+    globalThis.window = prevWin;
+  }
+
   // No banner in local web dev when currentBuild is 0 or already up to date
   assert.equal(
     evaluateUpdateAvailable({ latest_build: 10, latest_version: "1.0.10" }, { currentBuild: 0, isNative: false }).updateAvailable,

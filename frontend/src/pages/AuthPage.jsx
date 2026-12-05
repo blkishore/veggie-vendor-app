@@ -484,7 +484,7 @@ export default function AuthPage({ onLogin }) {
             <div className="small-note">
               {appUpdate?.updateAvailable
                 ? `🔄 ${t("update.availableTitle", { version: appUpdate.latestVersion })}${
-                    appUpdate.currentVersion ? ` (v${appUpdate.currentVersion} → v${appUpdate.latestVersion})` : ""
+                    appUpdate.currentVersion ? ` (v${appUpdate.currentVersion} #${appUpdate.currentBuild} → v${appUpdate.latestVersion} #${appUpdate.latestBuild})` : ""
                   }`
                 : isNative
                   ? `✓ ${t("update.upToDate", {
