@@ -19,6 +19,7 @@ description: >-
   - `backend/sql/migrations/` and `backend/sql/scripts/`.
   - `.github/workflows/` (`ci.yml`, `db-pipeline.yml`, `android-apk.yml`).
 - **Must Stay Ignored in `.gitignore`:**
+  - Local AI/developer checklist: `CHECKLIST.md` (managed per [pending-checklist](../pending-checklist/SKILL.md); never commit)
   - Secrets & env: `.env`
   - Local runtime state & SQLite DBs: `instance/`, `*.db` (`copilot_checkpoints.sqlite*`, `veggie_app.db`)
   - Python virtualenvs & caches: `venv/`, `.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`
@@ -49,6 +50,7 @@ description: >-
 
 ### 3. Pre-Commit & Push Checklist
 1. Ensure database changes use `.sql` files in `backend/sql/` and pass `test_db_pipeline.py`.
-2. Verify `git status --short` contains no `.env`, `*.db`, or temporary logs.
-3. Run the relevant backend and/or frontend checks after final edits.
-4. Commit with a clear conventional commit message and push to `origin/main` when ready.
+2. Verify `git status --short` contains no `CHECKLIST.md`, `.env`, `*.db`, or temporary logs.
+3. Log any deferred follow-ups or external checks in `CHECKLIST.md` (`[ ]`), and mark verified items done (`[x]`).
+4. Run the relevant backend and/or frontend checks after final edits.
+5. Commit with a clear conventional commit message and push to `origin/main` when ready.

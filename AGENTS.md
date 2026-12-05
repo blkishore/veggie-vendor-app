@@ -7,7 +7,7 @@ These workspace rules apply to all AI coding assistants working in `e:\veggie-ve
 - `agent_service/`: FastAPI + Uvicorn service (`main.py`) hosting LangGraph (`backend/langgraph_agent.py`) and MCP Streamable HTTP (`/mcp`).
 - `frontend/`: React 18 + Vite PWA + Capacitor Android wrapper (`frontend/android/`).
 - `data_pipelines/`: PySpark ETL (`pyspark_etl.py`) with pure-Python fallback.
-- `.agents/skills/`: Tracked project runbooks (`db-sql-workflow`, `workspace-verification`, `qa`). Load the relevant `SKILL.md` before executing tasks in those domains.
+- `.agents/skills/`: Tracked project runbooks (`db-sql-workflow`, `workspace-verification`, `pending-checklist`, `qa`). Load the relevant `SKILL.md` before executing tasks in those domains.
 
 ## 2. Strict SQL-Only Database Data Policy
 - **NO Python DB data seeders or code-based data updaters.** Never create `seed*.py` scripts, `seed_demo_data()` startup hooks, or ad-hoc Python scripts to insert/update application data.
@@ -39,6 +39,12 @@ These workspace rules apply to all AI coding assistants working in `e:\veggie-ve
 
 ## 4. `.gitignore`, Secrets & Git Workflow
 - **Tracked in Git:** `.agents/`, `AGENTS.md`, `backend/sql/`, source code, and CI/workflow definitions.
-- **Must remain gitignored / never committed:** `.env`, `instance/`, `*.db`, `venv/`, `.venv/`, `node_modules/`, `dist/`, `__pycache__/`, `.pytest_cache/`, and any signing keys or API tokens.
+- **Must remain gitignored / never committed:** `CHECKLIST.md`, `.env`, `instance/`, `*.db`, `venv/`, `.venv/`, `node_modules/`, `dist/`, `__pycache__/`, `.pytest_cache/`, and any signing keys or API tokens.
 - Keep `VERSION` and `frontend/package.json` version aligned when making mobile/app release changes.
 - Verify relevant tests pass before committing and pushing changes to `origin/main`.
+
+## 5. Auto-Maintained Local Checklist (`CHECKLIST.md`)
+- `CHECKLIST.md` (at the workspace root, gitignored) is the running tracker for missed executions, deferred fixes, blocked external tasks, and post-deploy/device checks.
+- **Whenever you spot a missed step, an unrun verification/SQL action, a side-effect fix that wasn't included yet, or an external check needed from the user**, automatically record it as `- [ ] **[Area]** ...` in `CHECKLIST.md`.
+- Whenever an item in `CHECKLIST.md` is resolved and verified, mark it `- [x]` with brief context.
+- See [`.agents/skills/pending-checklist/SKILL.md`](./.agents/skills/pending-checklist/SKILL.md) for format and maintenance rules.
