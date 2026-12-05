@@ -7,10 +7,12 @@ import { getCurrentAppBuild, getCurrentAppVersion } from "../utils/appUpdate.js"
 
 export default function ProfilePage({ user, profile }) {
   const { t } = useLanguage();
-  const { appUpdate, appVersionInfo, refreshAppVersion } = useAuth();
+  const { appUpdate, appVersionInfo, installedAppMeta, refreshAppVersion } = useAuth();
   const profileName = profile?.name || user.name;
   const [openChange, setOpenChange] = useState(false);
   const [checkingVersion, setCheckingVersion] = useState(false);
+  const installedBuild = installedAppMeta?.build || getCurrentAppBuild();
+  const installedVersion = installedAppMeta?.version || getCurrentAppVersion();
   const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
   const [saving, setSaving] = useState(false);
   const [pwError, setPwError] = useState(null);
@@ -84,8 +86,8 @@ export default function ProfilePage({ user, profile }) {
           <div className="field-label">{t("profile.appVersion")}</div>
           <div className="profile-value order-actions" style={{ gap: "8px", flexWrap: "wrap" }}>
             <span>
-              v{getCurrentAppBuild() > 0 ? getCurrentAppVersion() : (appVersionInfo?.app_version || appVersionInfo?.latest_version || getCurrentAppVersion())}
-              {getCurrentAppBuild() > 0 ? ` (#${getCurrentAppBuild()})` : ""}
+              v{installedBuild > 0 ? installedVersion : (appVersionInfo?.app_version || appVersionInfo?.latest_version || installedVersion)}
+              {installedBuild > 0 ? ` (#${installedBuild})` : ""}
             </span>
             <button
               type="button"

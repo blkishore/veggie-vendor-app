@@ -38,6 +38,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(AppMetaPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Apply system status/navigation bar & notch insets across all Android versions (including API 35+)

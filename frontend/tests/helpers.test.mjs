@@ -19,9 +19,11 @@ import {
   isNativePushSupported,
 } from "../src/utils/pushNotifications.js";
 import {
+  compareSemver,
   evaluateUpdateAvailable,
   getCurrentAppBuild,
   getCurrentAppVersion,
+  getNativeAppInfo,
 } from "../src/utils/appUpdate.js";
 
 test("todayISO formats YYYY-MM-DD in local time", () => {
@@ -135,10 +137,32 @@ test("push notification helpers and vision translations work safely in Node", ()
   assert.equal(translate("ta", "auth.chooseAccountRole").length > 10, true);
 });
 
-test("appUpdate helpers detect newer server build and enforce min_supported_build", () => {
+test("appUpdate helpers detect newer server build and enforce min_supported_build", async () => {
+  assert.equal(compareSemver("1.1.12", "1.1.12"), 0);
+  assert.equal(compareSemver("1.2.0", "1.1.99"), 1);
+  assert.equal(compareSemver("1.0.8", "1.1.11"), -1);
   assert.equal(getCurrentAppBuild("42"), 42);
   assert.equal(getCurrentAppBuild(""), 0);
   assert.equal(getCurrentAppVersion("1.0.42"), "1.0.42");
+
+  // Installed semver >= latest_version suppresses banner even if build numbers differ
+  assert.equal(
+    evaluateUpdateAvailable(
+      { latest_build: 99, latest_version: "1.1.12" },
+      { currentBuild: 12, currentVersion: "1.1.12", isNative: true }
+    ).updateAvailable,
+    false
+  );
+  assert.equal(
+    evaluateUpdateAvailable(
+      { latest_build: 12, latest_version: "1.1.12" },
+      { currentBuild: 12, currentVersion: "1.2.0", isNative: true }
+    ).updateAvailable,
+    false
+  );
+  const metaFallback = await getNativeAppInfo();
+  assert.equal(typeof metaFallback.currentBuild, "number");
+  assert.equal(typeof metaFallback.currentVersion, "string");
 
   // Native Android bridge provides build/version when running inside APK
   const prevWin = globalThis.window;

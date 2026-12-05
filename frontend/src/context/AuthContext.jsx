@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
-import { evaluateUpdateAvailable } from "../utils/appUpdate.js";
+import { evaluateUpdateAvailable, getCurrentAppBuild, getCurrentAppVersion, getNativeAppInfo } from "../utils/appUpdate.js";
 import {
   getLastRegisteredPushToken,
   notifyBrowserIfPermitted,
@@ -19,6 +19,10 @@ export function AuthProvider({ children }) {
   const [messageChannels, setMessageChannels] = useState({ in_app: true });
   const [appUpdate, setAppUpdate] = useState(null);
   const [appVersionInfo, setAppVersionInfo] = useState(null);
+  const [installedAppMeta, setInstalledAppMeta] = useState(() => ({
+    build: getCurrentAppBuild(),
+    version: getCurrentAppVersion(),
+  }));
   const dismissedBuildRef = useRef(0);
   const seenMsgIdsRef = useRef(null);
 
@@ -101,9 +105,18 @@ export function AuthProvider({ children }) {
 
   const refreshAppVersion = useCallback(async (fresh = false) => {
     try {
-      const serverInfo = await api.getAppVersion(fresh);
+      const [serverInfo, nativeMeta] = await Promise.all([
+        api.getAppVersion(fresh),
+        getNativeAppInfo(),
+      ]);
+      if (nativeMeta) {
+        setInstalledAppMeta({
+          build: nativeMeta.currentBuild || getCurrentAppBuild(),
+          version: nativeMeta.currentVersion || getCurrentAppVersion(),
+        });
+      }
       setAppVersionInfo(serverInfo);
-      const evaluated = evaluateUpdateAvailable(serverInfo);
+      const evaluated = evaluateUpdateAvailable(serverInfo, nativeMeta || {});
       if (
         evaluated.updateAvailable &&
         (fresh || evaluated.forceUpdate || dismissedBuildRef.current !== evaluated.latestBuild)
@@ -232,6 +245,7 @@ export function AuthProvider({ children }) {
         dismissPushBanner,
         appUpdate,
         appVersionInfo,
+        installedAppMeta,
         refreshAppVersion,
         dismissAppUpdate,
         messages,

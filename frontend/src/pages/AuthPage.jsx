@@ -8,11 +8,11 @@ import { isNativePushSupported } from "../utils/pushNotifications.js";
 
 export default function AuthPage({ onLogin }) {
   const { t } = useLanguage();
-  const { appUpdate, appVersionInfo, refreshAppVersion } = useAuth();
+  const { appUpdate, appVersionInfo, installedAppMeta, refreshAppVersion } = useAuth();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const isNative = isNativePushSupported();
-  const installedBuild = getCurrentAppBuild();
-  const installedVersion = getCurrentAppVersion();
+  const installedBuild = installedAppMeta?.build || getCurrentAppBuild();
+  const installedVersion = installedAppMeta?.version || getCurrentAppVersion();
   const [mode, setMode] = useState("login"); // login | register | reset
   const [form, setForm] = useState({
     name: "",
