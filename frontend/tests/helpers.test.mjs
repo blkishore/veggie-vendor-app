@@ -176,4 +176,8 @@ test("appUpdate helpers detect newer server build and enforce min_supported_buil
   assert.equal(translate("ta", "products.cat.essentials"), "முட்டை & தினசரி");
   assert.equal(translate("hi", "bill.grandTotal"), "कुल बिल");
   assert.equal(translate("en", "cart.proceedToPayment"), "Proceed to Payment");
+  assert.equal(translate("en", "update.upToDate", { version: "1.0.7" }), "Latest version installed (v1.0.7)");
+  assert.equal(translate("en", "update.availableTitle", { version: "1.0.8" }), "New app update available (v1.0.8)");
+  assert.equal(translate("en", "bill.itemsCount", { count: 4 }), "Items (4)");
+  assert.equal(translate("ta", "update.upToDate", { version: "1.0.7" }).includes("1.0.7"), true);
 });

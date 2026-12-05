@@ -1,6 +1,25 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { Capacitor } from "@capacitor/core";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+
+// Native Android APK assets are bundled locally; clear any stale WebView service worker caches across APK updates.
+if (
+  typeof window !== "undefined" &&
+  typeof Capacitor?.isNativePlatform === "function" &&
+  Capacitor.isNativePlatform()
+) {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      regs.forEach((reg) => reg.unregister());
+    }).catch(() => {});
+  }
+  if ("caches" in window) {
+    caches.keys().then((keys) => {
+      keys.forEach((key) => caches.delete(key));
+    }).catch(() => {});
+  }
+}
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { LanguageProvider } from "./context/LanguageContext.jsx";
 import App from "./App.jsx";

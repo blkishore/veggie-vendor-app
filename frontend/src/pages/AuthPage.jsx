@@ -3,12 +3,16 @@ import { api } from "../api.js";
 import PasswordInput from "../components/PasswordInput.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLanguage } from "../context/LanguageContext.jsx";
-import { getCurrentAppVersion } from "../utils/appUpdate.js";
+import { getCurrentAppBuild, getCurrentAppVersion } from "../utils/appUpdate.js";
+import { isNativePushSupported } from "../utils/pushNotifications.js";
 
 export default function AuthPage({ onLogin }) {
   const { t } = useLanguage();
   const { appUpdate, appVersionInfo, refreshAppVersion } = useAuth();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const isNative = isNativePushSupported();
+  const installedBuild = getCurrentAppBuild();
+  const installedVersion = getCurrentAppVersion();
   const [mode, setMode] = useState("login"); // login | register | reset
   const [form, setForm] = useState({
     name: "",
@@ -475,25 +479,31 @@ export default function AuthPage({ onLogin }) {
           )}
         </div>
 
-        {(appVersionInfo?.apk_url || appUpdate?.apkUrl) && (
+        {(appUpdate?.updateAvailable || (!isNative && appVersionInfo?.apk_url) || isNative) && (
           <div className="auth-app-release">
             <div className="small-note">
               {appUpdate?.updateAvailable
                 ? `🔄 ${t("update.availableTitle", { version: appUpdate.latestVersion })}`
-                : `📱 ${t("update.androidAppLabel", {
-                    version: appVersionInfo?.latest_version || getCurrentAppVersion(),
-                  })}`}
+                : isNative
+                  ? `✓ ${t("update.upToDate", {
+                      version: installedBuild > 0 ? installedVersion : appVersionInfo?.latest_version || installedVersion,
+                    })}`
+                  : `📱 ${t("update.androidAppLabel", {
+                      version: appVersionInfo?.latest_version || installedVersion,
+                    })}`}
             </div>
             <div className="button-row" style={{ justifyContent: "center", marginTop: "6px" }}>
-              <a
-                className={appUpdate?.updateAvailable ? "primary btn-compact" : "ghost btn-compact"}
-                style={{ textDecoration: "none" }}
-                href={appUpdate?.apkUrl || appVersionInfo?.apk_url}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                ⬇️ {appUpdate?.updateAvailable ? t("update.downloadBtn") : t("update.getAndroidApp")}
-              </a>
+              {(appUpdate?.updateAvailable || !isNative) && (appUpdate?.apkUrl || appVersionInfo?.apk_url) && (
+                <a
+                  className={appUpdate?.updateAvailable ? "primary btn-compact" : "ghost btn-compact"}
+                  style={{ textDecoration: "none" }}
+                  href={appUpdate?.apkUrl || appVersionInfo?.apk_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  ⬇️ {appUpdate?.updateAvailable ? t("update.downloadBtn") : t("update.getAndroidApp")}
+                </a>
+              )}
               <button
                 type="button"
                 className="ghost btn-compact"

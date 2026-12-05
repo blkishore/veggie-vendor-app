@@ -17,6 +17,17 @@ _FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 _token_cache: dict[str, Any] = {"access_token": None, "expires_at": 0.0, "client_email": None}
 
 
+def _normalize_service_account(parsed: Any) -> dict[str, Any] | None:
+    if not isinstance(parsed, dict):
+        return None
+    pk = parsed.get("private_key")
+    if not isinstance(pk, str) or not pk.strip():
+        return None
+    if "\\n" in pk and "\n" not in pk:
+        parsed = {**parsed, "private_key": pk.replace("\\n", "\n")}
+    return parsed
+
+
 def _load_service_account() -> dict[str, Any] | None:
     """Load Firebase service account credentials from env JSON or file path."""
     raw = (
@@ -28,17 +39,18 @@ def _load_service_account() -> dict[str, Any] | None:
         return None
     if raw.startswith("{"):
         try:
-            parsed = json.loads(raw)
-            return parsed if isinstance(parsed, dict) and parsed.get("private_key") else None
-        except json.JSONDecodeError:
+            return _normalize_service_account(json.loads(raw))
+        except json.JSONDecodeError as exc:
+            logger.warning("Invalid FIREBASE_SERVICE_ACCOUNT_JSON: %s", exc)
             return None
     if os.path.isfile(raw):
         try:
             with open(raw, "r", encoding="utf-8") as fh:
-                parsed = json.load(fh)
-            return parsed if isinstance(parsed, dict) and parsed.get("private_key") else None
-        except (OSError, json.JSONDecodeError):
+                return _normalize_service_account(json.load(fh))
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed reading Firebase service account file: %s", exc)
             return None
+    logger.warning("FIREBASE_SERVICE_ACCOUNT_JSON is neither valid JSON nor an existing file path.")
     return None
 
 

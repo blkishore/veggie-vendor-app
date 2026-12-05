@@ -2,10 +2,14 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
+const disablePwa = process.env.VITE_DISABLE_PWA === "true";
+
 export default defineConfig({
   plugins: [
     react(),
-    VitePWA({
+    ...(!disablePwa
+      ? [
+          VitePWA({
       registerType: "autoUpdate",
       manifest: {
         name: "Veggie Vendor App",
@@ -55,6 +59,8 @@ export default defineConfig({
         globPatterns: ["**/*.{js,css,html,png,svg,ico,json}"],
       },
     }),
+        ]
+      : []),
   ],
   server: {
     port: 5173,

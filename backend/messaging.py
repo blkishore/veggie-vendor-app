@@ -297,7 +297,7 @@ def dispatch_message(
                     DeviceToken.query.filter(DeviceToken.token.in_(stale)).delete(synchronize_session=False)
                     db.session.commit()
     except Exception as exc:
-        logger.debug("FCM fanout skipped for user %s: %s", user_id, exc)
+        logger.warning("FCM fanout failed for user %s: %s", user_id, exc)
 
     norm_phone = _normalize_phone_e164(phone)
     if norm_phone:

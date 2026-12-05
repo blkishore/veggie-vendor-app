@@ -56,3 +56,23 @@ def test_app_version_endpoint_with_env_and_github_fetch(client, monkeypatch):
     assert info["latest_build"] == 88
     assert info["latest_version"] == "1.0.88"
     assert info["apk_url"] == "https://example.com/releases/veggie-vendor.apk"
+
+
+def test_fcm_service_account_escaped_newlines(monkeypatch):
+    import json
+    import fcm_push
+
+    monkeypatch.setenv(
+        "FIREBASE_SERVICE_ACCOUNT_JSON",
+        json.dumps(
+            {
+                "project_id": "veggie-vendor-d271e",
+                "client_email": "firebase@veggie-vendor-d271e.iam.gserviceaccount.com",
+                "private_key": "-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----\\n",
+            }
+        ),
+    )
+    assert fcm_push.is_fcm_configured() is True
+    loaded = fcm_push._load_service_account()
+    assert loaded is not None
+    assert "\nABC\n" in loaded["private_key"]
