@@ -21,6 +21,7 @@ description: >-
 - **Must Stay Ignored in `.gitignore`:**
   - Local AI/developer checklist: `CHECKLIST.md` (managed per [pending-checklist](../pending-checklist/SKILL.md); never commit)
   - Secrets & env: `.env`
+  - Android local SDK/JDK overrides: `frontend/android/local.properties` (never commit machine-local `org.gradle.java.home` into `frontend/android/gradle.properties` — it breaks Linux CI)
   - Local runtime state & SQLite DBs: `instance/`, `*.db` (`copilot_checkpoints.sqlite*`, `veggie_app.db`)
   - Python virtualenvs & caches: `venv/`, `.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`
   - Frontend build/deps: `node_modules/`, `dist/`
