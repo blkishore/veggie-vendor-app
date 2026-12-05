@@ -14,6 +14,9 @@ export default function CustomerCartPage() {
     currentVendor,
     cartItems,
     cartTotal,
+    loadingCatalog,
+    catalogError,
+    refreshCatalog,
     adjustQuantity,
     setPresetQuantity,
     removeFromCart,
@@ -23,6 +26,7 @@ export default function CustomerCartPage() {
   } = useCustomerCart();
 
   const isDelivery = checkoutDetails.orderMode === "delivery";
+  const hasUnresolvedItems = cartItems.some((item) => !item.product);
 
   return (
     <main>
@@ -60,8 +64,30 @@ export default function CustomerCartPage() {
             🛍️ {t("cart.browseStore")}
           </button>
         </section>
+      ) : hasUnresolvedItems && loadingCatalog ? (
+        <section className="card" aria-live="polite">
+          <div className="loading-state" role="status">
+            <span className="loading-spinner" aria-hidden="true" />
+            {t("cart.loadingSavedItems")}
+          </div>
+        </section>
       ) : (
         <div className="checkout-grid">
+          {hasUnresolvedItems && (
+            <div className="status-message error cart-catalog-error" role="alert">
+              <span>{catalogError || t("cart.unavailableItems")}</span>
+              {catalogError && (
+                <button
+                  type="button"
+                  className="ghost btn-compact"
+                  disabled={loadingCatalog}
+                  onClick={refreshCatalog}
+                >
+                  {loadingCatalog ? t("common.pleaseWait") : t("common.refresh")}
+                </button>
+              )}
+            </div>
+          )}
           <section className="card">
             <div className="section-title-row">
               <h3>{t("cart.itemsTitle")}</h3>
@@ -108,13 +134,17 @@ export default function CustomerCartPage() {
                         <div>
                           <div className="product-name">{getLocalizedName(item, lang)}</div>
                           <div className="order-meta">
-                            {t("products.perUnit", { price: formatINR(item.price), unit: item.unit })}
+                            {item.product
+                              ? t("products.perUnit", { price: formatINR(item.price), unit: item.unit })
+                              : t("cart.unavailableItem")}
                             {item.maxStock ? ` · ${t("customer.inStock", { stock: item.maxStock, unit: item.unit })}` : ""}
                           </div>
                         </div>
                       </div>
                       <div className="cart-item-price-col">
-                        <strong className="cart-line-total">{formatINR(item.lineTotal)}</strong>
+                        <strong className="cart-line-total">
+                          {item.product ? formatINR(item.lineTotal) : "—"}
+                        </strong>
                         <button
                           type="button"
                           className="ghost chat-speak-btn"
@@ -270,7 +300,7 @@ export default function CustomerCartPage() {
 
             <div className="order-total">
               <span>{t("customer.estimatedTotal")}</span>
-              <strong>{formatINR(cartTotal)}</strong>
+              <strong>{hasUnresolvedItems ? "—" : formatINR(cartTotal)}</strong>
             </div>
 
             {cartError && (
@@ -282,6 +312,7 @@ export default function CustomerCartPage() {
             <button
               type="button"
               className="primary order-submit"
+              disabled={hasUnresolvedItems}
               onClick={() => {
                 if (isDelivery && !(checkoutDetails.deliveryAddress || "").trim()) {
                   setCartError(t("cart.deliveryAddressRequired"));

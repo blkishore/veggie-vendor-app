@@ -16,6 +16,8 @@ export default function CustomerPaymentPage() {
     currentVendor,
     cartItems,
     cartTotal,
+    loadingCatalog,
+    catalogError,
     clearCart,
     checkoutDetails,
     setCheckoutDetails,
@@ -29,6 +31,7 @@ export default function CustomerPaymentPage() {
   const hasUpi = Boolean(currentVendor?.upi_id);
   const hasQr = Boolean(currentVendor?.payment_qr_url);
   const paymentMode = checkoutDetails.paymentMode || "upi";
+  const hasUnresolvedItems = cartItems.some((item) => !item.product);
 
   async function handleCopyUpi(upi) {
     try {
@@ -42,8 +45,8 @@ export default function CustomerPaymentPage() {
 
   async function handleConfirmOrder() {
     setError(null);
-    if (!buyerId || !currentVendorId || cartItems.length === 0) {
-      setError(t("customer.selectedWillAppear"));
+    if (!buyerId || !currentVendorId || cartItems.length === 0 || hasUnresolvedItems || loadingCatalog) {
+      setError(t("cart.unavailableItems"));
       return;
     }
 
@@ -139,6 +142,22 @@ export default function CustomerPaymentPage() {
             onClick={() => navigate("/customer/main")}
           >
             🛍️ {t("cart.browseStore")}
+          </button>
+        </section>
+      ) : hasUnresolvedItems && loadingCatalog ? (
+        <section className="card" aria-live="polite">
+          <div className="loading-state" role="status">
+            <span className="loading-spinner" aria-hidden="true" />
+            {t("cart.loadingSavedItems")}
+          </div>
+        </section>
+      ) : hasUnresolvedItems ? (
+        <section className="card">
+          <div className="status-message error" role="alert">
+            {catalogError || t("cart.unavailableItems")}
+          </div>
+          <button type="button" className="primary" onClick={() => navigate("/customer/cart")}>
+            ← {t("payment.backToCart")}
           </button>
         </section>
       ) : (

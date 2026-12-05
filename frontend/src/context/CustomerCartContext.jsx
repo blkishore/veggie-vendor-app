@@ -33,7 +33,10 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
   );
   const [products, setProducts] = useState([]);
   const [allCatalogProducts, setAllCatalogProducts] = useState([]);
-  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [loadingCatalog, setLoadingCatalog] = useState(
+    Boolean(initial.vendorId || preferredVendorId)
+  );
+  const [catalogError, setCatalogError] = useState(null);
   const [quantities, setQuantities] = useState(initial.quantities || {});
   const [checkoutDetails, setCheckoutDetails] = useState({
     orderMode: initial.checkoutDetails?.orderMode || "pickup",
@@ -132,9 +135,13 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
   const refreshCatalog = useCallback(async () => {
     if (!currentVendorId) {
       setProducts([]);
+      setAllCatalogProducts([]);
+      setCatalogError(null);
+      setLoadingCatalog(false);
       return;
     }
     setLoadingCatalog(true);
+    setCatalogError(null);
     try {
       const [catalog, allProducts] = await Promise.all([
         api.getVendorCatalog(currentVendorId),
@@ -154,8 +161,10 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
             };
           })
       );
-    } catch {
-      // Non-fatal
+    } catch (error) {
+      setProducts([]);
+      setAllCatalogProducts([]);
+      setCatalogError(error?.message || "Failed to load this vendor's catalog.");
     } finally {
       setLoadingCatalog(false);
     }
@@ -287,6 +296,7 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
         products,
         allCatalogProducts,
         loadingCatalog,
+        catalogError,
         refreshCatalog,
         quantities,
         setQuantities,

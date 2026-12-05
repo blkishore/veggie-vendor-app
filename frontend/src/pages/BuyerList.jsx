@@ -42,6 +42,7 @@ export default function BuyerList({ buyerId, buyerName }) {
     cartTotal,
     setLatestBill,
   } = useCustomerCart();
+  const hasUnresolvedCartItems = cartItems.some((item) => !item.product);
 
   const [activeMode, setActiveMode] = useState("order");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -839,7 +840,13 @@ export default function BuyerList({ buyerId, buyerName }) {
                     ? t("orders.itemSingle", { count: cartItems.length })
                     : t("orders.itemPlural", { count: cartItems.length })}
                 </strong>
-                <span>{formatINR(cartTotal)}</span>
+                <span>
+                  {loadingVendors || loadingCatalog
+                    ? t("common.loading")
+                    : hasUnresolvedCartItems
+                      ? t("cart.unavailableItem")
+                      : formatINR(cartTotal)}
+                </span>
               </div>
               <button
                 type="button"

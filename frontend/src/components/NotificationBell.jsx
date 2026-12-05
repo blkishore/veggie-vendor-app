@@ -113,9 +113,6 @@ export default function NotificationBell() {
                   <div
                     key={msg.id}
                     className={`notif-item${msg.is_read ? "" : " unread"}`}
-                    onClick={() => {
-                      if (!msg.is_read) markMessageRead(msg.id);
-                    }}
                   >
                     <div className="notif-item-top">
                       <span className={`status-pill ${badgeClass}`}>{badgeLabel}</span>
@@ -129,10 +126,7 @@ export default function NotificationBell() {
                       <button
                         type="button"
                         className="ghost chat-speak-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          speakText(`${msg.title}. ${msg.body}`, { lang });
-                        }}
+                        onClick={() => speakText(`${msg.title}. ${msg.body}`, { lang })}
                       >
                         🔊 {t("chat.speakReply")}
                       </button>
@@ -141,10 +135,7 @@ export default function NotificationBell() {
                           className="ghost chat-speak-btn"
                           style={{ textDecoration: "none" }}
                           to={`/track/${msg.metadata.tracking_code}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpen(false);
-                          }}
+                          onClick={() => setOpen(false)}
                         >
                           📍 {t("tracking.trackShort")}
                         </Link>
@@ -156,7 +147,6 @@ export default function NotificationBell() {
                           target="_blank"
                           rel="noopener noreferrer"
                           href={msg.metadata.whatsapp_share_url}
-                          onClick={(e) => e.stopPropagation()}
                         >
                           💬 WhatsApp
                         </a>
@@ -165,10 +155,7 @@ export default function NotificationBell() {
                         <button
                           type="button"
                           className="ghost chat-speak-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            markMessageRead(msg.id);
-                          }}
+                          onClick={() => markMessageRead(msg.id)}
                         >
                           {t("messages.markRead")}
                         </button>

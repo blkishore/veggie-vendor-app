@@ -176,7 +176,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
           </div>
           {itemSummary && <div className="order-meta">{itemSummary}</div>}
           {order.tracking_note && (
-            <div className="order-meta" style={{ color: "var(--accent-strong)" }}>
+            <div className="order-meta" style={{ color: "var(--green-700)" }}>
               📋 {order.tracking_note}
             </div>
           )}

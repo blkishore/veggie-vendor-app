@@ -21,6 +21,12 @@ export default function CustomerApp() {
   }
 
   const canAccess = auth?.user?.role === "customer";
+  const signedInRole =
+    auth?.user?.role === "vendor"
+      ? t("auth.roleVendor")
+      : auth?.user?.role === "customer"
+        ? t("auth.roleCustomer")
+        : auth?.user?.role;
   const buyer = auth?.profile;
 
   return (
@@ -40,14 +46,23 @@ export default function CustomerApp() {
         >
           <Outlet context={{ auth }} />
         </CustomerCartProvider>
+      ) : auth?.user ? (
+        <main>
+          <section className="card role-mismatch">
+            <div className="role-icon" aria-hidden="true">🔒</div>
+            <h2>{t("guard.customerOnly", { role: signedInRole })}</h2>
+            <button
+              className="primary"
+              type="button"
+              onClick={() => navigate(auth.user.role === "vendor" ? "/vendor/overview" : "/")}
+            >
+              {auth.user.role === "vendor" ? t("role.openDashboard") : t("common.returnHome")}
+            </button>
+          </section>
+        </main>
       ) : (
         <main>
           {sessionError && <div className="status-message error" role="alert">{sessionError}</div>}
-          {auth?.user && (
-            <div className="status-message error" role="alert">
-              {t("guard.customerOnly", { role: auth.user.role })}
-            </div>
-          )}
           <AuthPage onLogin={handleLogin} />
         </main>
       )}

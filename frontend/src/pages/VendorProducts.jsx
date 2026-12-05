@@ -225,6 +225,31 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
 
     setSaving(true);
     try {
+      let finalPrice = null;
+      if (form.price.trim() !== "") {
+        finalPrice = Number(form.price);
+        if (!Number.isFinite(finalPrice) || finalPrice < 0) {
+          setError(t("products.priceRequired"));
+          return;
+        }
+      } else {
+        const selectedProduct = products.find((p) => String(p.id) === String(form.product_id));
+        const lookupName = isNewProduct ? form.new_name.trim() : selectedProduct?.name || "";
+        const lookupUnit = isNewProduct ? form.new_unit || "kg" : selectedProduct?.unit || "kg";
+        try {
+          const market = await api.getMarketPrice(lookupName, lookupUnit);
+          const marketPrice = Number(market?.price);
+          if (market?.price == null || !Number.isFinite(marketPrice) || marketPrice < 0) {
+            setError(t("products.priceRequired"));
+            return;
+          }
+          finalPrice = marketPrice;
+        } catch {
+          setError(t("products.priceRequired"));
+          return;
+        }
+      }
+
       let targetProductId = isNewProduct ? null : Number(form.product_id);
       if (isNewProduct) {
         const createdProduct = await api.createProduct({
@@ -235,22 +260,6 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
           ...(form.new_name_hi.trim() && { name_hi: form.new_name_hi.trim() }),
         });
         targetProductId = createdProduct.id;
-      }
-
-      let finalPrice = form.price !== "" ? Number(form.price) : null;
-      if (finalPrice === null || !Number.isFinite(finalPrice)) {
-        const lookupName = isNewProduct
-          ? form.new_name.trim()
-          : products.find((p) => Number(p.id) === Number(targetProductId))?.name || "";
-        const lookupUnit = isNewProduct
-          ? form.new_unit || "kg"
-          : products.find((p) => Number(p.id) === Number(targetProductId))?.unit || "kg";
-        try {
-          const market = await api.getMarketPrice(lookupName, lookupUnit);
-          finalPrice = Number(market?.price ?? 0);
-        } catch {
-          finalPrice = 0;
-        }
       }
 
       if (selectedFile) {
@@ -352,18 +361,22 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
       clearTimeout(cardTimersRef.current[item.id]);
       delete cardTimersRef.current[item.id];
     }
-    delete dirtyCardsRef.current[item.id];
+    const priceValue = draft.price.trim() === "" ? Number.NaN : Number(draft.price);
+    if (!Number.isFinite(priceValue) || priceValue < 0) {
+      setError(t("products.priceRequired"));
+      return;
+    }
     setSavingCardId(item.id);
     setError(null);
     try {
-      const safePrice = Math.max(0, Number.isFinite(Number(draft.price)) ? Number(draft.price) : 0);
       const safeStock = Math.max(0, Number.isFinite(Number(draft.stock)) ? Number(draft.stock) : 0);
       await api.upsertVendorProduct(vendorId, {
         product_id: item.product_id,
-        price: safePrice,
+        price: priceValue,
         stock: safeStock,
         available: Boolean(item.available),
       });
+      delete dirtyCardsRef.current[item.id];
       setNotice(t("overview.autoSavedBadge"));
       await load();
       if (onCatalogUpdated) await onCatalogUpdated();
@@ -395,6 +408,11 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
     try {
       const qty = Number(cardEdits[item.id]?.stock ?? item.stock ?? 0) || 1;
       const sellPrice = Number(cardEdits[item.id]?.price ?? item.price ?? 0);
+      const priceDraft = String(cardEdits[item.id]?.price ?? item.price ?? "").trim();
+      if (!priceDraft || !Number.isFinite(sellPrice) || sellPrice < 0) {
+        setError(t("products.priceRequired"));
+        return;
+      }
       await api.addStockEntry({
         vendor_id: vendorId,
         product_id: item.product_id,

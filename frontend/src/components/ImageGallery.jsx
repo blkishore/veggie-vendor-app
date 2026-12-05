@@ -11,6 +11,7 @@ export default function ImageGallery({ vendorId }) {
   const [loading, setLoading] = useState(Boolean(vendorId));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [notice, setNotice] = useState(null);
 
   const load = useCallback(async () => {
@@ -18,11 +19,14 @@ export default function ImageGallery({ vendorId }) {
       setLoading(false);
       return;
     }
+    setLoading(true);
     try {
       setImages(await api.getVendorPhotos(vendorId));
       setError(null);
+      setLoadError(null);
     } catch (loadError) {
-      setError(loadError.message);
+      setError(loadError.message || "");
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -96,7 +100,16 @@ export default function ImageGallery({ vendorId }) {
 
   return (
     <div>
-      {error && <div className="status-message error" role="alert">{error}</div>}
+      {(error || loadError) && (
+        <div className="status-message error" role="alert">
+          {error || (loadError && t("gallery.loadFailed"))}
+          {loadError && (
+            <button type="button" className="ghost" onClick={load} disabled={loading} style={{ marginLeft: "8px" }}>
+              {t("common.refresh")}
+            </button>
+          )}
+        </div>
+      )}
       {notice && <div className="status-message success" role="status">{notice}</div>}
 
       <div className="field-row" style={{ alignItems: "flex-end" }}>
@@ -154,7 +167,7 @@ export default function ImageGallery({ vendorId }) {
           <span className="loading-spinner" aria-hidden="true" />
           {t("gallery.loading")}
         </div>
-      ) : images.length === 0 ? (
+      ) : loadError ? null : images.length === 0 ? (
         <p className="empty-state">{t("gallery.empty")}</p>
       ) : (
         <div className="gallery-grid">

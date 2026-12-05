@@ -22,6 +22,7 @@ export default function SupportFeedbackPanel({ pageContext = "" }) {
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [tickets, setTickets] = useState([]);
+  const [historyError, setHistoryError] = useState(null);
   const [contactLinks, setContactLinks] = useState({
     support_email: null,
     whatsapp_support_url: null,
@@ -30,6 +31,8 @@ export default function SupportFeedbackPanel({ pageContext = "" }) {
   const [notice, setNotice] = useState(null);
 
   const loadTickets = useCallback(async () => {
+    setLoading(true);
+    setHistoryError(null);
     try {
       const res = await api.getMySupportFeedback();
       setTickets(res.items || []);
@@ -37,12 +40,12 @@ export default function SupportFeedbackPanel({ pageContext = "" }) {
         support_email: res.support_email || null,
         whatsapp_support_url: res.whatsapp_support_url || null,
       });
-    } catch {
-      // Non-blocking initial load
+    } catch (loadError) {
+      setHistoryError(loadError.message || "");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     loadTickets();
@@ -187,6 +190,13 @@ export default function SupportFeedbackPanel({ pageContext = "" }) {
 
         {loading ? (
           <p className="small-note">{t("common.loading")}</p>
+        ) : historyError !== null ? (
+          <div className="status-message error" role="alert" style={{ marginTop: "8px" }}>
+            {historyError || t("support.historyLoadError")}
+            <button type="button" className="ghost" onClick={loadTickets} style={{ marginLeft: "8px" }}>
+              {t("common.refresh")}
+            </button>
+          </div>
         ) : tickets.length === 0 ? (
           <p className="empty-state" style={{ marginTop: "8px" }}>{t("support.historyEmpty")}</p>
         ) : (
