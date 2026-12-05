@@ -153,12 +153,41 @@ def test_confirm_demand_with_token_payment(client, seeded):
     assert body["payment_status"] == "token_paid"
 
 
-def test_list_vendors_and_buyers(client, seeded):
+def test_list_vendors_and_buyers(client, seeded, monkeypatch):
+    import mongo_store
+    from models import Vendor, db
+
+    # Add a second SQL vendor to verify /api/vendors merges SQL + MongoDB without dropping SQL rows
+    extra_vendor = Vendor(name="Koyambedu Sample Stall", phone="9840999999", available=True)
+    db.session.add(extra_vendor)
+    db.session.commit()
+
     resp = client.get("/api/vendors")
     assert resp.status_code == 200
+    assert "no-store" in resp.headers.get("Cache-Control", "")
     vendors = resp.get_json()
     assert isinstance(vendors, list)
     assert any(v["id"] == seeded["vendor_id"] for v in vendors)
+    assert any(v["id"] == extra_vendor.id for v in vendors)
+
+    # Simulate MongoDB returning only 1 vendor while SQL holds additional SQL-seeded vendors
+    monkeypatch.setattr(mongo_store, "is_enabled", lambda: True)
+    monkeypatch.setattr(
+        mongo_store,
+        "list_vendors",
+        lambda: [{
+            "id": seeded["vendor_id"],
+            "name": "Seeded Vendor Only",
+            "phone": "9000000000",
+            "available": True,
+            "is_mobile": False,
+        }],
+    )
+    merged_resp = client.get("/api/vendors")
+    assert merged_resp.status_code == 200
+    merged_vendors = merged_resp.get_json()
+    assert {v["id"] for v in merged_vendors} >= {seeded["vendor_id"], extra_vendor.id}
+    monkeypatch.undo()
 
     vendor_headers = login(client, "9000000000", "vendorpass")
     resp = client.get("/api/buyers", headers=vendor_headers)

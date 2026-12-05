@@ -35,6 +35,7 @@ test("api.setAuthToken injects Bearer header and maps server errors cleanly", as
     };
     const me = await api.me();
     assert.equal(me.user.role, "vendor");
+    assert.equal(calls[0].init.cache, "no-store");
     assert.equal(calls[0].init.headers.Authorization, "Bearer jwt-token-123");
     assert.equal(calls[0].init.headers["Content-Type"], "application/json");
 

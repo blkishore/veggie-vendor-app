@@ -1,5 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { api } from "../api.js";
+import { mergeAndSortVendors } from "../utils/vendorList.js";
 
 const CustomerCartContext = createContext(null);
 const CART_STORAGE_PREFIX = "veggie_customer_cart_v2";
@@ -19,9 +21,13 @@ function readStoredState(buyerId) {
 }
 
 export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustomerName, defaultCustomerPhone, children }) {
+  const location = useLocation();
   const initial = useMemo(() => readStoredState(buyerId), [buyerId]);
   const [vendors, setVendors] = useState([]);
   const [loadingVendors, setLoadingVendors] = useState(true);
+  const [refreshingVendors, setRefreshingVendors] = useState(false);
+  const [vendorError, setVendorError] = useState(null);
+  const lastVendorFetchRef = useRef(0);
   const [currentVendorId, setCurrentVendorId] = useState(
     String(initial.vendorId || preferredVendorId || "")
   );
@@ -75,84 +81,109 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
     }
   }, [buyerId, currentVendorId, quantities, checkoutDetails, latestBill]);
 
-  useEffect(() => {
-    let active = true;
-    async function loadVendors() {
-      let vendorList = [];
-      try {
-        if (typeof navigator !== "undefined" && navigator.geolocation) {
-          const coords = await new Promise((resolve, reject) =>
-            navigator.geolocation.getCurrentPosition(
-              (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-              reject,
-              { timeout: 2500 }
-            )
-          ).catch(() => null);
-          if (coords) {
-            const nearby = await api.listNearbyVendors(coords.lat, coords.lng, 10);
-            if (nearby.length > 0) vendorList = nearby;
-          }
-        }
-        if (vendorList.length === 0) {
-          vendorList = await api.listVendors();
-        }
-        if (!active) return;
-        setVendors(vendorList);
-        setCurrentVendorId((prev) => {
-          const matched = vendorList.find((v) => String(v.id) === String(prev || preferredVendorId));
-          return String(matched?.id || vendorList[0]?.id || "");
-        });
-      } catch {
-        // Non-fatal vendor lookup error handled by consumer pages
-      } finally {
-        if (active) setLoadingVendors(false);
-      }
+  const loadVendors = useCallback(async ({ force = false } = {}) => {
+    const now = Date.now();
+    if (!force && lastVendorFetchRef.current && now - lastVendorFetchRef.current < 1500) {
+      return;
     }
-    loadVendors();
-    return () => {
-      active = false;
-    };
+    lastVendorFetchRef.current = now;
+    setRefreshingVendors(true);
+    try {
+      const coordsPromise =
+        typeof navigator !== "undefined" && navigator.geolocation
+          ? new Promise((resolve, reject) =>
+              navigator.geolocation.getCurrentPosition(
+                (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+                reject,
+                { timeout: 2500, maximumAge: 60000 }
+              )
+            ).catch(() => null)
+          : Promise.resolve(null);
+
+      const [allVendors, coords] = await Promise.all([
+        api.listVendors(),
+        coordsPromise,
+      ]);
+
+      let nearby = [];
+      if (coords) {
+        nearby = await api.listNearbyVendors(coords.lat, coords.lng, 50).catch(() => []);
+      }
+
+      const vendorList = mergeAndSortVendors(allVendors, nearby);
+      setVendors(vendorList);
+      setVendorError(null);
+      setCurrentVendorId((prev) => {
+        const matched = vendorList.find(
+          (v) => String(v.id) === String(prev || preferredVendorId)
+        );
+        return String(matched?.id || vendorList[0]?.id || "");
+      });
+    } catch (err) {
+      setVendorError(err?.message || "Failed to load vendors");
+    } finally {
+      setLoadingVendors(false);
+      setRefreshingVendors(false);
+    }
   }, [preferredVendorId]);
 
-  useEffect(() => {
+  const refreshVendors = useCallback(() => loadVendors({ force: true }), [loadVendors]);
+
+  const refreshCatalog = useCallback(async () => {
     if (!currentVendorId) {
       setProducts([]);
-      return undefined;
+      return;
     }
-    let active = true;
-    async function loadCatalog() {
-      setLoadingCatalog(true);
-      try {
-        const [catalog, allProducts] = await Promise.all([
-          api.getVendorCatalog(currentVendorId),
-          api.getProducts(),
-        ]);
-        if (!active) return;
-        setAllCatalogProducts(allProducts);
-        const byId = new Map(allProducts.map((p) => [p.id, p]));
-        setProducts(
-          catalog
-            .filter((item) => item.available)
-            .map((item) => {
-              const master = byId.get(item.product_id);
-              return {
-                ...item,
-                unit: item.unit || master?.unit || "kg",
-                category: item.category || master?.category || "vegetable",
-              };
-            })
-        );
-      } catch {
-        // Non-fatal
-      } finally {
-        if (active) setLoadingCatalog(false);
-      }
+    setLoadingCatalog(true);
+    try {
+      const [catalog, allProducts] = await Promise.all([
+        api.getVendorCatalog(currentVendorId),
+        api.getProducts(),
+      ]);
+      setAllCatalogProducts(allProducts);
+      const byId = new Map(allProducts.map((p) => [p.id, p]));
+      setProducts(
+        catalog
+          .filter((item) => item.available)
+          .map((item) => {
+            const master = byId.get(item.product_id);
+            return {
+              ...item,
+              unit: item.unit || master?.unit || "kg",
+              category: item.category || master?.category || "vegetable",
+            };
+          })
+      );
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingCatalog(false);
     }
-    loadCatalog();
-    return () => {
-      active = false;
-    };
   }, [currentVendorId]);
+
+  useEffect(() => {
+    loadVendors({ force: true });
+  }, [loadVendors, location.pathname]);
+
+  useEffect(() => {
+    refreshCatalog();
+  }, [refreshCatalog]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const handleForegroundRefresh = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadVendors();
+        refreshCatalog();
+      }
+    };
+    window.addEventListener("focus", handleForegroundRefresh);
+    document?.addEventListener("visibilitychange", handleForegroundRefresh);
+    return () => {
+      window.removeEventListener("focus", handleForegroundRefresh);
+      document?.removeEventListener("visibilitychange", handleForegroundRefresh);
+    };
+  }, [loadVendors, refreshCatalog]);
 
   const chooseVendor = useCallback((nextVendorId) => {
     setCurrentVendorId(String(nextVendorId || ""));
@@ -246,6 +277,9 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
         buyerId,
         vendors,
         loadingVendors,
+        refreshingVendors,
+        vendorError,
+        refreshVendors,
         currentVendorId,
         currentVendor,
         setCurrentVendorId,
@@ -253,6 +287,7 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
         products,
         allCatalogProducts,
         loadingCatalog,
+        refreshCatalog,
         quantities,
         setQuantities,
         adjustQuantity,

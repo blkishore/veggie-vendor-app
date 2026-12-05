@@ -57,6 +57,7 @@ function getErrorMessage(body, status) {
 }
 
 async function request(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers = {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
@@ -68,6 +69,7 @@ async function request(path, options = {}) {
   try {
     res = await fetch(`${BASE}${path}`, {
       ...options,
+      ...(method === "GET" && !options.cache ? { cache: "no-store" } : {}),
       headers,
     });
   } catch (error) {

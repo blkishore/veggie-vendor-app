@@ -25,6 +25,7 @@ import {
   getCurrentAppVersion,
   getNativeAppInfo,
 } from "../src/utils/appUpdate.js";
+import { mergeAndSortVendors } from "../src/utils/vendorList.js";
 
 test("todayISO formats YYYY-MM-DD in local time", () => {
   const today = todayISO(0);
@@ -235,4 +236,27 @@ test("appUpdate helpers detect newer server build and enforce min_supported_buil
   assert.equal(translate("en", "messages.cat.catalog_update"), "Catalog & Stock");
   assert.equal(translate("ta", "profile.appVersion").length > 0, true);
   assert.equal(translate("hi", "profile.appVersion").length > 0, true);
+  assert.equal(translate("en", "nav.back"), "Back");
+  assert.equal(translate("ta", "nav.home").length > 0, true);
+  assert.equal(translate("hi", "customer.vendorsCount", { count: 4 }).includes("4"), true);
+});
+
+test("mergeAndSortVendors preserves all DB vendors and ranks nearby first", () => {
+  const allVendors = [
+    { id: 1, name: "Koyambedu Mart", available: true },
+    { id: 2, name: "Mylapore Cart", available: false },
+    { id: 3, name: "Created Nearby Stall", available: true },
+    { id: 4, name: "Adyar Organic", available: true },
+  ];
+  const nearbyOnlyOne = [
+    { id: 3, name: "Created Nearby Stall", available: true, distance_km: 1.2, open_now: true },
+  ];
+
+  const merged = mergeAndSortVendors(allVendors, nearbyOnlyOne);
+  assert.equal(merged.length, 4);
+  assert.equal(merged[0].id, 3);
+  assert.equal(merged[0].distance_km, 1.2);
+  assert.equal(merged[1].id, 4);
+  assert.equal(merged[2].id, 1);
+  assert.equal(merged[3].id, 2);
 });

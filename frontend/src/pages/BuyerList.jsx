@@ -23,12 +23,16 @@ export default function BuyerList({ buyerId, buyerName }) {
   const {
     vendors,
     loadingVendors,
+    refreshingVendors,
+    vendorError,
+    refreshVendors,
     currentVendorId,
     currentVendor,
     chooseVendor,
     products,
     allCatalogProducts,
     loadingCatalog,
+    refreshCatalog,
     quantities,
     setQuantities,
     adjustQuantity,
@@ -420,24 +424,46 @@ export default function BuyerList({ buyerId, buyerName }) {
           <p>{t("customer.greeting", { name: buyerName || "" })}</p>
         </div>
         <div className="field vendor-picker">
-          <label htmlFor="order-vendor">{t("customer.yourVendor")}</label>
-          <select
-            id="order-vendor"
-            value={currentVendorId}
-            onChange={handleVendorSelect}
-            disabled={loadingVendors || vendors.length === 0}
-          >
-            {vendors.length === 0 && <option value="">{t("customer.noVendors")}</option>}
-            {vendors.map((vendor) => {
-              const distance = vendor.distance_km != null ? ` (${vendor.distance_km} km)` : "";
-              const statusLabel = vendor.available === false ? ` · ${t("customer.closed")}` : "";
-              return (
-                <option key={vendor.id} value={vendor.id}>
-                  {vendor.name}{distance}{statusLabel}
-                </option>
-              );
-            })}
-          </select>
+          <div className="vendor-picker-label-row">
+            <label htmlFor="order-vendor">{t("customer.yourVendor")}</label>
+            <span className="small-note">
+              {refreshingVendors
+                ? t("customer.refreshingVendors")
+                : t("customer.vendorsCount", { count: vendors.length })}
+            </span>
+          </div>
+          <div className="vendor-picker-row">
+            <select
+              id="order-vendor"
+              value={currentVendorId}
+              onChange={handleVendorSelect}
+              disabled={loadingVendors || vendors.length === 0}
+            >
+              {vendors.length === 0 && <option value="">{t("customer.noVendors")}</option>}
+              {vendors.map((vendor) => {
+                const distance = vendor.distance_km != null ? ` (${vendor.distance_km} km)` : "";
+                const statusLabel = vendor.available === false ? ` · ${t("customer.closed")}` : "";
+                return (
+                  <option key={vendor.id} value={vendor.id}>
+                    {vendor.name}{distance}{statusLabel}
+                  </option>
+                );
+              })}
+            </select>
+            <button
+              type="button"
+              className="ghost btn-compact"
+              onClick={() => {
+                refreshVendors();
+                refreshCatalog();
+              }}
+              disabled={refreshingVendors}
+              title={t("common.refresh")}
+              aria-label={t("common.refresh")}
+            >
+              {refreshingVendors ? "⏳" : "🔄"} {t("common.refresh")}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -478,6 +504,20 @@ export default function BuyerList({ buyerId, buyerName }) {
         >
           🛟 {t("nav.support")}
         </button>
+        {myOrders.length > 0 && (
+          <button
+            type="button"
+            className="mode-tab"
+            onClick={() => {
+              setActiveMode("order");
+              setTimeout(() => {
+                document.getElementById("my-orders-section")?.scrollIntoView({ behavior: "smooth" });
+              }, 50);
+            }}
+          >
+            📦 {t("nav.myOrders")} ({myOrders.length})
+          </button>
+        )}
         <button
           type="button"
           className="mode-tab cart-nav-pill"
@@ -488,7 +528,7 @@ export default function BuyerList({ buyerId, buyerName }) {
         <InfoHint title={t("customer.heading")} text={t("hint.customerModes")} />
       </div>
 
-      {error && <div className="status-message error" role="alert">{error}</div>}
+      {(error || vendorError) && <div className="status-message error" role="alert">{error || vendorError}</div>}
       {notice && <div className="status-message success" role="status">{notice}</div>}
 
       {activeMode === "order" ? (
@@ -642,7 +682,7 @@ export default function BuyerList({ buyerId, buyerName }) {
           </section>
 
           {myOrders.length > 0 && (
-            <section className="card" style={{ marginTop: "18px" }} aria-labelledby="my-orders-heading">
+            <section id="my-orders-section" className="card" style={{ marginTop: "18px" }} aria-labelledby="my-orders-heading">
               <div className="section-title-row">
                 <h3 id="my-orders-heading">{t("customer.recentOrders")}</h3>
                 <span className="small-note">{myOrders.length} {t("common.total")}</span>

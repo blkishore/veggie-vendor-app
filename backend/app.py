@@ -149,6 +149,8 @@ def _log_request_end(response):
             msg = payload.get("message") or ""
             detail = f" error={err!r}" + (f" message={msg!r}" if msg else "")
     level = logging.WARNING if response.status_code >= 400 else logging.INFO
+    if request.path.startswith("/api/") and "Cache-Control" not in response.headers:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     app.logger.log(
         level,
         "%s %s -> %s (%.1fms) [%s]%s",
@@ -1344,6 +1346,33 @@ def update_vendor(vendor_id):
     return jsonify(vendor.to_dict())
 
 
+def _all_vendor_dicts() -> list[dict]:
+    """Return every vendor across MongoDB and SQL without duplicates, sorted by id."""
+    sql_vendors = [v.to_dict() for v in Vendor.query.order_by(Vendor.id.asc()).all()]
+    if not mongo_store.is_enabled():
+        return sql_vendors
+
+    by_id: dict[int, dict] = {}
+    seen_phones: set[str] = set()
+    for raw in mongo_store.list_vendors():
+        d = mongo_store.vendor_doc_to_dict(raw)
+        vid = int(d["id"])
+        by_id[vid] = d
+        phone = str(d.get("phone") or "").strip()
+        if phone:
+            seen_phones.add(phone)
+
+    for d in sql_vendors:
+        vid = int(d["id"])
+        phone = str(d.get("phone") or "").strip()
+        if vid not in by_id and (not phone or phone not in seen_phones):
+            by_id[vid] = d
+            if phone:
+                seen_phones.add(phone)
+
+    return [by_id[k] for k in sorted(by_id)]
+
+
 @app.get("/api/vendors")
 def list_vendors():
     """List all vendors.
@@ -1354,10 +1383,7 @@ def list_vendors():
       200:
         description: List of vendors
     """
-    if mongo_store.is_enabled():
-        vendor_dicts = [mongo_store.vendor_doc_to_dict(v) for v in mongo_store.list_vendors()]
-    else:
-        vendor_dicts = [v.to_dict() for v in Vendor.query.all()]
+    vendor_dicts = _all_vendor_dicts()
     return jsonify([
         {
             "id": v["id"],
@@ -1424,12 +1450,10 @@ def nearby_vendors():
         return 6371 * c
 
     vendors = []
-    source_vendors = (
-        [mongo_store.vendor_doc_to_dict(v) for v in mongo_store.list_vendors()
-         if v.get("location_lat") is not None and v.get("location_lng") is not None]
-        if mongo_store.is_enabled()
-        else [v.to_dict() for v in Vendor.query.filter(Vendor.location_lat.isnot(None), Vendor.location_lng.isnot(None)).all()]
-    )
+    source_vendors = [
+        d for d in _all_vendor_dicts()
+        if d.get("location_lat") is not None and d.get("location_lng") is not None
+    ]
     for d in source_vendors:
         dist = haversine_km(lat, lng, d["location_lat"], d["location_lng"])
         if dist <= radius_km:

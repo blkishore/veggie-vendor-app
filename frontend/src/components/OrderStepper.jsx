@@ -17,7 +17,7 @@ export default function OrderStepper({ activeStep = 1, canVisitCart = false, can
       {steps.map((step, idx) => {
         const done = activeStep > step.num;
         const current = activeStep === step.num;
-        const clickable = step.enabled && !current && activeStep < 4;
+        const clickable = step.enabled && !current;
         return (
           <div key={step.num} className="order-stepper-item">
             <button
