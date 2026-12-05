@@ -41,11 +41,13 @@ A full-stack vendor and customer application for local produce businesses, combi
 ```text
 backend/
   app.py                  Flask REST API, auth, Swagger UI (/api/docs/), and hybrid DB orchestration
-  wsgi.py                 Gunicorn entrypoint (runs migrations + empty-DB seed)
+  wsgi.py                 Gunicorn entrypoint (runs migrations on startup)
   models.py               SQLAlchemy relational schema (Turso / SQLite / PostgreSQL)
   turso_dbapi.py          Pure-Python DB-API 2.0 driver over Turso Hrana v2 HTTP API (/v2/pipeline)
   mongo_store.py          MongoDB Atlas store for users, buyers (customers), and vendor profiles
   migrations.py           Idempotent schema migrations (SQLite/Turso & PostgreSQL pgvector)
+  db_pipeline.py          Unified DB CLI (status, migrate, run-sql, delete-user, reset-users)
+  sql/scripts/            SQL scripts for all DB data additions, updates, and inspections
   alembic/                Alembic migration environment and initial pgvector revision
   demand_prediction.py    De-duplicated heuristic + pure-Python Ridge ML demand forecaster
   anomaly_detector.py     Statistical wastage/demand z-score detector & forecast backtester
@@ -60,8 +62,7 @@ backend/
   qr_svg.py               Pure-Python ISO/IEC 18004 QR SVG generator for vendor cart deep links
   scheduler.py            Nightly analytics & knowledge-sync job (with Postgres advisory locking)
   storage.py              Photo storage adapter (local disk or AWS S3)
-  seed.py                 Sample vendors, buyers, products, and 30 days of history (destructive)
-  tests/                  Pytest suites (test_api.py, test_product_matcher.py, test_ai_platform.py)
+  tests/                  Pytest suites (test_api.py, test_product_matcher.py, test_ai_platform.py, test_db_pipeline.py)
   Dockerfile
 agent_service/
   main.py                 Async FastAPI service with SSE copilot, Turso/SQL health check & /mcp mount
@@ -162,9 +163,12 @@ npm run build
 npm run preview -- --port 5173
 ```
 
-The backend runs at `http://127.0.0.1:5000` with Swagger docs at `http://127.0.0.1:5000/api/docs/`. On an empty database, migrations run automatically and seed a small demo catalog (demo vendor `9840000001` / `vendorpass`; demo customer `9840000002` / `buyerpass`).
+The backend runs at `http://127.0.0.1:5000` with Swagger docs at `http://127.0.0.1:5000/api/docs/`. On startup, schema migrations run automatically. All DB data additions or updates are executed strictly via `.sql` scripts in [backend/sql/scripts/](backend/sql/scripts/) using `db_pipeline.py run-sql --file ... --yes` (or the **Database Pipeline** GitHub Action):
 
-> **Warning:** `python seed.py` drops and recreates all database tables before inserting sample vendors, buyers, and sales. Run it only against a disposable local database — do not run it against data you need to keep.
+```powershell
+cd backend
+.\venv\Scripts\python.exe db_pipeline.py run-sql --file sql/scripts/seed_chennai_vendors.sql --yes
+```
 
 ---
 
@@ -173,10 +177,10 @@ The backend runs at `http://127.0.0.1:5000` with Swagger docs at `http://127.0.0
 ```bash
 docker compose up --build
 ```
-This starts `pgvector/pgvector:pg16`, boots Gunicorn via `wsgi.py`, starts `agent_service` on `:8000`, and serves the built frontend on `:5173`. To populate the 30-day sample dataset on a fresh setup:
+This starts `pgvector/pgvector:pg16`, boots Gunicorn via `wsgi.py`, starts `agent_service` on `:8000`, and serves the built frontend on `:5173`. To apply sample data via SQL on a fresh Docker setup:
 
 ```bash
-docker compose exec backend python seed.py
+docker compose exec backend python db_pipeline.py run-sql --file sql/scripts/seed_chennai_vendors.sql --yes
 ```
 
 ---

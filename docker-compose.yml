@@ -22,7 +22,6 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://veggie:veggie_local_dev@db:5432/veggie_app
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-development-secret-change-me}
-      DEMO_SEED: ${DEMO_SEED:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       R2_BUCKET: ${R2_BUCKET:-}
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}

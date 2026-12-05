@@ -366,3 +366,35 @@ def test_migration_012_rebuilds_legacy_sqlite_inline_unique_phone(tmp_path):
     assert rows == [(1, "vendor"), (2, "customer")]
 
 
+def test_seed_chennai_vendors_sql_script_is_idempotent(app):
+    db_pipeline.run_db_migrations(app)
+
+    # Write SQL script must refuse execution without yes=True
+    with pytest.raises(ValueError, match="write or DDL"):
+        db_pipeline.run_sql_script_file(
+            "sql/scripts/seed_chennai_vendors.sql", yes=False, flask_app=app
+        )
+
+    first = db_pipeline.run_sql_script_file(
+        "sql/scripts/seed_chennai_vendors.sql", yes=True, flask_app=app
+    )
+    assert first["statements_executed"] > 10
+
+    with app.app_context():
+        assert Vendor.query.count() == 4
+        assert User.query.count() == 4
+        assert Product.query.count() == 35
+        assert VendorProduct.query.count() == 41
+        assert DailyStock.query.count() == 41
+
+    # Running the SQL script a second time must not duplicate any rows
+    db_pipeline.run_sql_script_file(
+        "sql/scripts/seed_chennai_vendors.sql", yes=True, flask_app=app
+    )
+    with app.app_context():
+        assert Vendor.query.count() == 4
+        assert VendorProduct.query.count() == 41
+        assert DailyStock.query.count() == 41
+
+
+

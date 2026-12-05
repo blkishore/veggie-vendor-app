@@ -172,102 +172,6 @@ def _log_unhandled_exception(exc):
     return jsonify({"error": "internal_server_error"}), 500
 
 
-def seed_demo_data():
-    """Populate the DB with a ready-to-use demo catalog if empty, and sync profiles to MongoDB."""
-    if Product.query.first() is not None:
-        if mongo_store.is_enabled():
-            mongo_store.sync_from_sql_records(
-                User.query.all(),
-                Vendor.query.all(),
-                Buyer.query.all(),
-            )
-        return
-
-    demo_products = [
-        ("Tomato", "தக்காளி", "टमाटर", "kg", "thakkali,thakkaali,tamatar,tomatoe"),
-        ("Onion", "வெங்காயம்", "प्याज", "kg", "vengayam,ulli,pyaz,pyaaz"),
-        ("Potato", "உருளைக்கிழங்கு", "आलू", "kg", "urulaikizhangu,aloo,alu"),
-        ("Coriander", "கொத்தமல்லி", "धनिया",
-         "bunch", "kothamalli,dhania,coriender"),
-        ("Brinjal", "கத்தரிக்காய்", "बैंगन", "kg", "kathirikai,baingan,eggplant"),
-        ("Carrot", "கேரட்", "गाजर", "kg", "carat,gajar"),
-    ]
-
-    vendor = Vendor(
-        name="Murugan Vegetable Stall",
-        phone="9840000001",
-        location_lat=13.0827,
-        location_lng=80.2707,
-        cart_qr_code="CART-MURUGAN-01",
-        upi_id="murugan@upi",
-    )
-    db.session.add(vendor)
-    db.session.flush()
-
-    user_vendor = User(
-        name="Murugan Vegetable Stall",
-        phone="9840000001",
-        password_hash=generate_password_hash("vendorpass"),
-        role="vendor",
-    )
-    db.session.add(user_vendor)
-    db.session.flush()
-    vendor.user_id = user_vendor.id
-
-    buyer_1 = Buyer(name="Lakshmi", phone="9840000002",
-                    preferred_vendor_id=vendor.id)
-    buyer_2 = Buyer(name="Ravi", phone="9840000003",
-                    preferred_vendor_id=vendor.id)
-    buyer_3 = Buyer(name="Fathima", phone="9840000004",
-                    preferred_vendor_id=vendor.id)
-    db.session.add_all([buyer_1, buyer_2, buyer_3])
-    db.session.flush()
-
-    user_buyer_1 = User(name="Lakshmi", phone="9840000002",
-                        password_hash=generate_password_hash("buyerpass"), role="customer")
-    user_buyer_2 = User(name="Ravi", phone="9840000003",
-                        password_hash=generate_password_hash("buyerpass"), role="customer")
-    user_buyer_3 = User(name="Fathima", phone="9840000004",
-                        password_hash=generate_password_hash("buyerpass"), role="customer")
-    db.session.add_all([user_buyer_1, user_buyer_2, user_buyer_3])
-    db.session.flush()
-    buyer_1.user_id = user_buyer_1.id
-    buyer_2.user_id = user_buyer_2.id
-    buyer_3.user_id = user_buyer_3.id
-
-    products = [
-        Product(
-            name=name,
-            name_ta=name_ta,
-            name_hi=name_hi,
-            unit=unit,
-            common_spellings=common_spellings,
-        )
-        for name, name_ta, name_hi, unit, common_spellings in demo_products
-    ]
-    db.session.add_all(products)
-    db.session.flush()
-
-    demo_prices = [32.0, 38.0, 28.0, 15.0, 40.0, 45.0]
-    for product, price in zip(products, demo_prices):
-        db.session.add(
-            VendorProduct(
-                vendor_id=vendor.id,
-                product_id=product.id,
-                price=price,
-                available=True,
-                stock=25.0,
-            )
-        )
-    db.session.commit()
-    if mongo_store.is_enabled():
-        mongo_store.sync_from_sql_records(
-            User.query.all(),
-            Vendor.query.all(),
-            Buyer.query.all(),
-        )
-
-
 def _sync_sql_user_mirror(user_doc: dict, profile_doc: dict | None = None) -> User:
     """Ensure a lightweight SQL mirror row exists in Turso/SQLite for foreign keys."""
     uid = int(user_doc["id"])
@@ -4459,6 +4363,4 @@ def health():
 if __name__ == "__main__":
     from migrations import run_migrations
     run_migrations(app)
-    with app.app_context():
-        seed_demo_data()
     app.run(host="127.0.0.1", port=5000, debug=False, use_reloader=False)

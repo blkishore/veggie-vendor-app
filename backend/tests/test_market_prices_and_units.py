@@ -87,24 +87,3 @@ def test_market_prices_live_and_baseline_and_endpoint(client, seeded, monkeypatc
     assert len(listings) == 2
     assert listings[0]["price"] > 0
     assert listings[0]["unit"] == "piece"
-
-
-def test_seed_chennai_vendors_is_idempotent_and_non_destructive(app, seeded):
-    from models import DailyStock, Vendor, VendorProduct
-    from seed_chennai_sample import seed_chennai_vendors
-
-    before_vendors = Vendor.query.count()
-    first = seed_chennai_vendors(app, history_days=2)
-    assert first["vendors_created"] == 4
-    assert first["vendors_existing"] == 0
-    assert first["catalog_upserts"] == 41
-    assert Vendor.query.count() == before_vendors + 4
-    assert VendorProduct.query.count() >= 41
-    assert DailyStock.query.count() >= 82
-
-    second = seed_chennai_vendors(app, history_days=2)
-    assert second["vendors_created"] == 0
-    assert second["vendors_existing"] == 4
-    assert second["catalog_upserts"] == 0
-    assert second["stock_entries_added"] == 0
-    assert Vendor.query.count() == before_vendors + 4
