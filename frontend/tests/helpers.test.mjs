@@ -167,6 +167,7 @@ test("appUpdate helpers detect newer server build and enforce min_supported_buil
   );
   assert.equal(upd.updateAvailable, true);
   assert.equal(upd.forceUpdate, true);
+  assert.equal(upd.currentVersion, "1.0.10");
   assert.equal(upd.latestVersion, "1.0.15");
   assert.equal(upd.isNative, true);
   assert.equal(translate("en", "update.downloadBtn"), "Download Update");

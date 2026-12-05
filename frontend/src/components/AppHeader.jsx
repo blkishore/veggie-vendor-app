@@ -57,6 +57,7 @@ export default function AppHeader({ user, onLogout }) {
                 : appUpdate.isNative
                   ? t("update.apkDesc")
                   : t("update.webDesc")}
+              {appUpdate.currentVersion ? ` (v${appUpdate.currentVersion} → v${appUpdate.latestVersion})` : ""}
             </span>
           </div>
           <div className="update-banner-actions">

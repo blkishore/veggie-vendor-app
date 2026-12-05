@@ -26,6 +26,7 @@ export function evaluateUpdateAvailable(
   serverInfo,
   {
     currentBuild = getCurrentAppBuild(),
+    currentVersion = getCurrentAppVersion(),
     isNative = isNativePushSupported(),
   } = {},
 ) {
@@ -36,6 +37,10 @@ export function evaluateUpdateAvailable(
   const minSupported = Number(serverInfo.min_supported_build || 0);
   const effectiveBuild =
     currentBuild > 0 ? currentBuild : isNative ? 1 : 0;
+  const effectiveVersion = String(
+    (currentBuild > 0 && currentVersion && currentVersion !== "1.0" ? currentVersion : "") ||
+      (effectiveBuild > 0 ? `1.0.${effectiveBuild}` : "1.0"),
+  ).trim();
   if (!Number.isFinite(latestBuild) || latestBuild <= 0 || effectiveBuild <= 0) {
     return { updateAvailable: false };
   }
@@ -46,6 +51,7 @@ export function evaluateUpdateAvailable(
     updateAvailable: true,
     forceUpdate: Boolean(minSupported > 0 && effectiveBuild < minSupported),
     currentBuild: effectiveBuild,
+    currentVersion: effectiveVersion,
     latestBuild,
     latestVersion: String(serverInfo.latest_version || `1.0.${latestBuild}`),
     apkUrl: String(serverInfo.apk_url || ""),
