@@ -181,4 +181,7 @@ test("appUpdate helpers detect newer server build and enforce min_supported_buil
   assert.equal(translate("en", "update.availableTitle", { version: "1.0.8" }), "New app update available (v1.0.8)");
   assert.equal(translate("en", "bill.itemsCount", { count: 4 }), "Items (4)");
   assert.equal(translate("ta", "update.upToDate", { version: "1.0.7" }).includes("1.0.7"), true);
+  assert.equal(translate("en", "messages.testPush"), "Test Push");
+  assert.equal(translate("ta", "cart.deliveryAddressRequired").length > 0, true);
+  assert.equal(translate("hi", "messages.pushNeedsSetup").length > 0, true);
 });

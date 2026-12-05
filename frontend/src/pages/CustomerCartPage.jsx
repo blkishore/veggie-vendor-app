@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, formatINR } from "../api.js";
 import OrderStepper from "../components/OrderStepper.jsx";
@@ -7,6 +8,7 @@ import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/La
 export default function CustomerCartPage() {
   const { lang, t } = useLanguage();
   const navigate = useNavigate();
+  const [cartError, setCartError] = useState(null);
   const {
     currentVendor,
     cartItems,
@@ -186,7 +188,10 @@ export default function CustomerCartPage() {
                 role="tab"
                 aria-selected={!isDelivery}
                 className={`role-slider-option${!isDelivery ? " is-active" : ""}`}
-                onClick={() => setCheckoutDetails((p) => ({ ...p, orderMode: "pickup" }))}
+                onClick={() => {
+                  setCartError(null);
+                  setCheckoutDetails((p) => ({ ...p, orderMode: "pickup" }));
+                }}
               >
                 🏪 {t("customer.pickup")}
               </button>
@@ -231,7 +236,10 @@ export default function CustomerCartPage() {
                   id="cart-address"
                   rows={2}
                   value={checkoutDetails.deliveryAddress}
-                  onChange={(e) => setCheckoutDetails((p) => ({ ...p, deliveryAddress: e.target.value }))}
+                  onChange={(e) => {
+                    if (cartError) setCartError(null);
+                    setCheckoutDetails((p) => ({ ...p, deliveryAddress: e.target.value }));
+                  }}
                   placeholder={t("cart.deliveryAddressPlaceholder")}
                 />
               </div>
@@ -268,10 +276,23 @@ export default function CustomerCartPage() {
               <strong>{formatINR(cartTotal)}</strong>
             </div>
 
+            {cartError && (
+              <div className="status-message error" role="alert" style={{ marginBottom: "10px" }}>
+                {cartError}
+              </div>
+            )}
+
             <button
               type="button"
               className="primary order-submit"
-              onClick={() => navigate("/customer/payment")}
+              onClick={() => {
+                if (isDelivery && !(checkoutDetails.deliveryAddress || "").trim()) {
+                  setCartError(t("cart.deliveryAddressRequired"));
+                  return;
+                }
+                setCartError(null);
+                navigate("/customer/payment");
+              }}
             >
               💳 {t("cart.proceedToPayment")} →
             </button>

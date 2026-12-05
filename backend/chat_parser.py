@@ -62,6 +62,11 @@ _PRICE_PATTERNS = [
     re.compile(r"@\s*(\d+(?:\.\d+)?)", re.IGNORECASE),
 ]
 
+_UNIT_RATE_SUFFIX_RE = re.compile(
+    r"(?:/|\bper\s+)\s*(kilograms?|kilogram|kgs?|kilos?|gms?|grams?|gm|dozens?|dozen|bunches?|bunch|kattu|pieces?|pcs?|pc|nos|units?|unit|count|liters?|litres?|packs?|pkt|trays?|tray|kg|g|l)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+
 _QTY_UNIT_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(kilograms?|kilogram|kgs?|kilos?|gms?|grams?|gm|g|dozens?|dozen|bunches?|bunch|kattu|pieces?|pcs?|pc|nos|units?|unit|count|liters?|litres?|l|packs?|pkt|trays?|tray|கிலோ|கிராம்|கட்டு|டஜன்|பீஸ்|किलो|ग्राम|गड्डी|दर्जन|पीस)(?!\w)",
     re.IGNORECASE | re.UNICODE,
@@ -177,6 +182,14 @@ def _parse_vendor_clause(clause: str, existing_products: list[dict]) -> dict | N
         if num_m:
             price = float(num_m.group(1))
             working = working[:num_m.start()] + " " + working[num_m.end():]
+
+    rate_m = _UNIT_RATE_SUFFIX_RE.search(working)
+    if rate_m:
+        if not unit:
+            raw_rate_unit = rate_m.group(1).lower()
+            mapped_unit = _UNIT_ALIASES.get(raw_rate_unit, raw_rate_unit)
+            unit = "kg" if mapped_unit == "g" else ("piece" if mapped_unit == "dozen" else mapped_unit)
+        working = _UNIT_RATE_SUFFIX_RE.sub(" ", working)
 
     name_clean = _NOISE_WORDS.sub(" ", working)
     name_clean = _VENDOR_INTENT_CUES.sub(" ", name_clean)

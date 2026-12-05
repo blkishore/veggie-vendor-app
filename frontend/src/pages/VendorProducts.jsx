@@ -270,7 +270,8 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
     setForm({
       product_id: String(item.product_id),
       new_name: "",
-      new_unit: "kg",
+      new_unit: item.unit || "kg",
+      new_category: item.category || "vegetable",
       new_name_ta: "",
       new_name_hi: "",
       price: String(item.price),
@@ -279,6 +280,7 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
       image_url: item.image_url || "",
     });
     setSelectedFile(null);
+    setPriceHint("");
     setNotice(null);
     setError(null);
   }
@@ -314,10 +316,12 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
     setSavingCardId(item.id);
     setError(null);
     try {
+      const safePrice = Math.max(0, Number.isFinite(Number(draft.price)) ? Number(draft.price) : 0);
+      const safeStock = Math.max(0, Number.isFinite(Number(draft.stock)) ? Number(draft.stock) : 0);
       await api.upsertVendorProduct(vendorId, {
         product_id: item.product_id,
-        price: Number(draft.price || 0),
-        stock: Number(draft.stock || 0),
+        price: safePrice,
+        stock: safeStock,
         available: Boolean(item.available),
       });
       setNotice(t("overview.autoSavedBadge"));
@@ -663,7 +667,13 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                   <select
                     id="new-product-unit"
                     value={form.new_unit}
-                    onChange={(event) => setForm({ ...form, new_unit: event.target.value })}
+                    onChange={(event) => {
+                      const nextUnit = event.target.value;
+                      setForm((prev) => ({ ...prev, new_unit: nextUnit }));
+                      if (form.new_name.trim() && (form.price === "" || priceHint)) {
+                        suggestMarketPrice(form.new_name.trim(), nextUnit, true);
+                      }
+                    }}
                   >
                     <option value="kg">{t("products.unitKg")}</option>
                     <option value="piece">{t("products.unitPiece")}</option>

@@ -75,10 +75,15 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
-allowed_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
+_raw_agent_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
+allowed_origins = [v.strip().rstrip("/") for v in _raw_agent_origins if v.strip()]
+if "*" not in allowed_origins:
+    for _native_origin in ("https://localhost", "capacitor://localhost", "http://localhost", "http://localhost:5173"):
+        if _native_origin not in allowed_origins:
+            allowed_origins.append(_native_origin)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[v.strip() for v in allowed_origins],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

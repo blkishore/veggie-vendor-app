@@ -1099,6 +1099,14 @@ def test_fcm_push_registration_order_trigger_and_storage_status(client, seeded, 
     assert sent_pushes[0]["tokens"] == ["fcm_vendor_test_token_123"]
     assert "New order" in sent_pushes[0]["title"]
 
+    # 3b. Diagnostic test push endpoint
+    diag = client.post("/api/notifications/test", headers=vendor_headers)
+    assert diag.status_code == 200
+    diag_data = diag.get_json()
+    assert diag_data["ok"] is True
+    assert diag_data["sent"] == 1
+    assert len(sent_pushes) == 2
+
     # 4. Unregister token on logout
     unreg = client.delete(
         "/api/notifications/register",

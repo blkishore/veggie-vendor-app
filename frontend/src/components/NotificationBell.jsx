@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../api.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLanguage } from "../context/LanguageContext.jsx";
 import { speakText } from "../utils/voice.js";
@@ -32,6 +33,8 @@ export default function NotificationBell() {
   } = useAuth();
   const { lang, t } = useLanguage();
   const [open, setOpen] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+  const [pushTestFeedback, setPushTestFeedback] = useState(null);
   const wrapRef = useRef(null);
 
   useEffect(() => {
@@ -175,24 +178,55 @@ export default function NotificationBell() {
           </div>
 
           <div className="notif-channels-footer">
-            <div className="order-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+            {pushTestFeedback && (
+              <div
+                className={`small-note${pushTestFeedback.ok ? "" : " status-message error"}`}
+                style={{ marginBottom: "6px" }}
+              >
+                {pushTestFeedback.message}
+              </div>
+            )}
+            <div className="order-actions" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "6px" }}>
               <span className="small-note">
                 {t("messages.channelsLabel")}: {t("messages.channelInApp")} ✓
-                {messageChannels?.fcm_push ? ` · ${t("messages.channelPush")} ✓` : ""}
+                {messageChannels?.fcm_push
+                  ? ` · ${t("messages.channelPush")} ✓`
+                  : ` · ${t("messages.pushNeedsSetup")}`}
                 {messageChannels?.whatsapp_cloud ? " · WhatsApp ✓" : ""}
                 {messageChannels?.twilio_sms ? " · SMS ✓" : ""}
               </span>
-              {messageChannels?.whatsapp_activate_url && (
-                <a
+              <div className="order-actions" style={{ gap: "6px" }}>
+                <button
+                  type="button"
                   className="ghost chat-speak-btn"
-                  style={{ textDecoration: "none" }}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  href={messageChannels.whatsapp_activate_url}
+                  disabled={testingPush}
+                  onClick={async () => {
+                    setTestingPush(true);
+                    setPushTestFeedback(null);
+                    try {
+                      const res = await api.sendTestPush();
+                      setPushTestFeedback({ ok: Boolean(res?.ok), message: res?.message || "" });
+                    } catch (err) {
+                      setPushTestFeedback({ ok: false, message: err.message });
+                    } finally {
+                      setTestingPush(false);
+                    }
+                  }}
                 >
-                  💬 {t("messages.activateWhatsapp")}
-                </a>
-              )}
+                  {testingPush ? t("messages.testPushSending") : `🔔 ${t("messages.testPush")}`}
+                </button>
+                {messageChannels?.whatsapp_activate_url && (
+                  <a
+                    className="ghost chat-speak-btn"
+                    style={{ textDecoration: "none" }}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={messageChannels.whatsapp_activate_url}
+                  >
+                    💬 {t("messages.activateWhatsapp")}
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         </section>

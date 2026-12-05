@@ -5,7 +5,7 @@ import OrderPointMap from "../components/OrderPointMap.jsx";
 import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
 import InfoHint from "../components/InfoHint.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
-import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
+import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 
 export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
   const { lang, t } = useLanguage();
@@ -151,7 +151,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
     const isBusy = busyId === `order-${order.id}`;
     const displayNum = order.vendor_order_number ?? order.id;
     const itemSummary = (order.items || [])
-      .map((it) => `${getLocalizedName(it, lang) || "Item"} × ${it.quantity}`)
+      .map((it) => `${getLocalizedName(it, lang) || "Item"} × ${formatQuantityUnit(it.quantity, it.unit || "kg")}`)
       .join(", ");
     const itemCountLabel = itemCount === 1
       ? t("orders.itemSingle", { count: itemCount })
@@ -175,6 +175,11 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
             {itemCountLabel} · {order.mode} · {formatINR(order.total_amount)}
           </div>
           {itemSummary && <div className="order-meta">{itemSummary}</div>}
+          {order.tracking_note && (
+            <div className="order-meta" style={{ color: "var(--accent-strong)" }}>
+              📋 {order.tracking_note}
+            </div>
+          )}
 
           <OrderPointMap
             mode={order.mode}

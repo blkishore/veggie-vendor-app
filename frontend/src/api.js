@@ -219,6 +219,10 @@ export const api = {
       body: JSON.stringify(token ? { token } : {}),
     }),
   getNotificationStatus: () => request("/notifications/status"),
+  sendTestPush: () =>
+    request("/notifications/test", {
+      method: "POST",
+    }),
   getMessages: (unreadOnly = false) =>
     request(`/messages${unreadOnly ? "?unread_only=true" : ""}`),
   markMessageRead: (messageId) =>

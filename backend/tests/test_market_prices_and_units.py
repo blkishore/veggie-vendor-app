@@ -15,6 +15,17 @@ def test_dozen_eggs_and_raw_banana_count_parsing():
     assert items[1]["stock"] == 6.0
     assert items[1]["unit"] == "piece"
 
+    rate_items, _, _ = parse_vendor_catalog_message("onion 40/kg 10kg, apple 180 per kg 5kg", [])
+    assert len(rate_items) == 2
+    assert rate_items[0]["name"] == "Onion"
+    assert rate_items[0]["price"] == 40.0
+    assert rate_items[0]["stock"] == 10.0
+    assert rate_items[0]["unit"] == "kg"
+    assert rate_items[1]["name"] == "Apple"
+    assert rate_items[1]["price"] == 180.0
+    assert rate_items[1]["stock"] == 5.0
+    assert rate_items[1]["unit"] == "kg"
+
     matcher = ProductMatcher([
         {"id": 1, "name": "Tomato", "unit": "kg", "common_spellings": "thakkali"},
         {"id": 2, "name": "Eggs", "unit": "piece", "common_spellings": "muttai,egg"},

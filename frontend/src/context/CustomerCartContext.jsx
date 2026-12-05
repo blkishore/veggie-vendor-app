@@ -2,12 +2,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { api } from "../api.js";
 
 const CustomerCartContext = createContext(null);
-const CART_STORAGE_KEY = "veggie_customer_cart_v2";
+const CART_STORAGE_PREFIX = "veggie_customer_cart_v2";
 
-function readStoredState() {
+function storageKeyForBuyer(buyerId) {
+  return `${CART_STORAGE_PREFIX}_${buyerId || "guest"}`;
+}
+
+function readStoredState(buyerId) {
   try {
     if (typeof sessionStorage === "undefined") return {};
-    const raw = sessionStorage.getItem(CART_STORAGE_KEY);
+    const raw = sessionStorage.getItem(storageKeyForBuyer(buyerId));
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -15,7 +19,7 @@ function readStoredState() {
 }
 
 export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustomerName, defaultCustomerPhone, children }) {
-  const initial = useMemo(() => readStoredState(), []);
+  const initial = useMemo(() => readStoredState(buyerId), [buyerId]);
   const [vendors, setVendors] = useState([]);
   const [loadingVendors, setLoadingVendors] = useState(true);
   const [currentVendorId, setCurrentVendorId] = useState(
@@ -38,18 +42,27 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
   const [latestBill, setLatestBill] = useState(initial.latestBill || null);
 
   useEffect(() => {
-    setCheckoutDetails((prev) => ({
-      ...prev,
-      customerName: prev.customerName || defaultCustomerName || "",
-      contactPhone: prev.contactPhone || defaultCustomerPhone || "",
-    }));
-  }, [defaultCustomerName, defaultCustomerPhone]);
+    const scoped = readStoredState(buyerId);
+    setCurrentVendorId(String(scoped.vendorId || preferredVendorId || ""));
+    setQuantities(scoped.quantities || {});
+    setLatestBill(scoped.latestBill || null);
+    setCheckoutDetails({
+      orderMode: scoped.checkoutDetails?.orderMode || "pickup",
+      customerName: scoped.checkoutDetails?.customerName || defaultCustomerName || "",
+      contactPhone: scoped.checkoutDetails?.contactPhone || defaultCustomerPhone || "",
+      deliveryAddress: scoped.checkoutDetails?.deliveryAddress || "",
+      pickupSlot: scoped.checkoutDetails?.pickupSlot || "Within 30 mins",
+      orderNote: scoped.checkoutDetails?.orderNote || "",
+      paymentMode: scoped.checkoutDetails?.paymentMode || "upi",
+      upiRef: "",
+    });
+  }, [buyerId, preferredVendorId, defaultCustomerName, defaultCustomerPhone]);
 
   useEffect(() => {
     try {
       if (typeof sessionStorage === "undefined") return;
       sessionStorage.setItem(
-        CART_STORAGE_KEY,
+        storageKeyForBuyer(buyerId),
         JSON.stringify({
           vendorId: currentVendorId,
           quantities,
@@ -60,7 +73,7 @@ export function CustomerCartProvider({ buyerId, preferredVendorId, defaultCustom
     } catch {
       // Ignore storage quota issues
     }
-  }, [currentVendorId, quantities, checkoutDetails, latestBill]);
+  }, [buyerId, currentVendorId, quantities, checkoutDetails, latestBill]);
 
   useEffect(() => {
     let active = true;

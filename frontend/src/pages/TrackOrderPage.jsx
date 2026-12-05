@@ -5,7 +5,7 @@ import AppHeader from "../components/AppHeader.jsx";
 import OrderPointMap from "../components/OrderPointMap.jsx";
 import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
-import { getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
+import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import { speakText } from "../utils/voice.js";
 
 export default function TrackOrderPage() {
@@ -154,7 +154,7 @@ export default function TrackOrderPage() {
                 {(data.items || []).map((it) => (
                   <div key={it.id} className="order-summary-line">
                     <span>{getLocalizedName(it, lang) || it.product_name}</span>
-                    <strong>{it.quantity} {it.unit} · {formatINR(it.quantity * it.unit_price)}</strong>
+                    <strong>{formatQuantityUnit(it.quantity, it.unit || "kg")} · {formatINR(it.quantity * it.unit_price)}</strong>
                   </div>
                 ))}
               </div>

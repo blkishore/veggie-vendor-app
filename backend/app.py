@@ -60,6 +60,10 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env
 app = Flask(__name__)
 _raw_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
 allowed_origins = [v.strip().rstrip("/") for v in _raw_origins if v.strip()]
+if "*" not in allowed_origins:
+    for _native_origin in ("https://localhost", "capacitor://localhost", "http://localhost", "http://localhost:5173"):
+        if _native_origin not in allowed_origins:
+            allowed_origins.append(_native_origin)
 CORS(
     app,
     resources={
@@ -3754,6 +3758,63 @@ def push_notification_status():
         "channels": get_messaging_channels_status(),
         "storage": get_storage_status(),
         "vision_enabled": is_vision_enabled(),
+    })
+
+
+@app.post("/api/notifications/test")
+@require_auth
+def send_test_push_notification():
+    """Trigger a diagnostic FCM push to the signed-in user's registered device(s)."""
+    fcm_ready = is_fcm_configured()
+    tokens = [
+        r.token
+        for r in DeviceToken.query.filter_by(user_id=g.current_user.id).all()
+        if r.token
+    ]
+    if not tokens:
+        return jsonify({
+            "ok": False,
+            "fcm_configured": fcm_ready,
+            "registered_devices": 0,
+            "sent": 0,
+            "failed": 0,
+            "skipped": "no_tokens",
+            "message": "No Android device push token is registered for this account yet. Open the Android APK and allow notifications.",
+        })
+    if not fcm_ready:
+        return jsonify({
+            "ok": False,
+            "fcm_configured": False,
+            "registered_devices": len(tokens),
+            "sent": 0,
+            "failed": 0,
+            "skipped": "not_configured",
+            "message": "Server push key is missing. Set FIREBASE_SERVICE_ACCOUNT_JSON on Render to send notifications outside the app.",
+        })
+    res = send_push_to_tokens(
+        tokens,
+        "Veggie Vendor · Test Alert",
+        "Push notifications are active and working outside the app!",
+        data={"type": "test_push", "user_id": str(g.current_user.id)},
+    )
+    stale = res.get("unregistered_tokens") or []
+    if stale:
+        DeviceToken.query.filter(DeviceToken.token.in_(stale)).delete(synchronize_session=False)
+        db.session.commit()
+    sent = int(res.get("sent") or 0)
+    failed = int(res.get("failed") or 0)
+    return jsonify({
+        "ok": sent > 0,
+        "fcm_configured": True,
+        "registered_devices": max(0, len(tokens) - len(stale)),
+        "sent": sent,
+        "failed": failed,
+        "skipped": res.get("skipped"),
+        "message": (
+            f"Sent test push to {sent} device(s)."
+            if sent > 0
+            else "Push delivery failed. Re-open the app or check Firebase credentials."
+        ),
     })
 
 
