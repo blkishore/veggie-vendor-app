@@ -12,10 +12,10 @@ export default function AppHeader({ user, onLogout }) {
       <header className="app-header">
         <Link className="app-brand" to="/" aria-label={t("app.homeAria")}>
           <span className="brand-mark" aria-hidden="true">🥬</span>
-          <span>
+          <div className="brand-text">
             <span className="app-title">{t("app.title")}</span>
             <span className="app-subtitle">{t("app.subtitle")}</span>
-          </span>
+          </div>
         </Link>
         <div className="topbar-actions">
           <div className="lang-switcher" role="group" aria-label={t("app.languageAria")}>

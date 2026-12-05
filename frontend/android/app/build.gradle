@@ -7,8 +7,8 @@ android {
         applicationId "com.veggievendor.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode ((project.findProperty('appVersionCode') ?: 1) as Integer)
-        versionName ((project.findProperty('appVersionName') ?: "1.0").toString())
+        versionCode ((project.findProperty('appVersionCode') ?: 15) as Integer)
+        versionName ((project.findProperty('appVersionName') ?: "1.1.15").toString())
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

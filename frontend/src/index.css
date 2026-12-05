@@ -129,6 +129,13 @@ a {
   box-shadow: 0 7px 16px rgb(23 60 44 / 17%);
 }
 
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
 .app-header h1,
 .app-header .app-title {
   display: block;
@@ -2184,6 +2191,8 @@ label.ghost.camera-trigger {
   gap: 2px;
   min-width: 0;
   flex: 1 1 220px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .update-banner-actions {
