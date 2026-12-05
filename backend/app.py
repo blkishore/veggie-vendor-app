@@ -49,7 +49,7 @@ from qr_svg import render_qr_svg
 from storage import delete_photo_file, get_photo_bytes, get_storage_status, save_photo_bytes
 from vision_scanner import is_vision_enabled, scan_produce_or_bill_image
 from voice_transcribe import is_groq_whisper_enabled, transcribe_audio_bytes
-from app_version import get_app_version_info
+from app_version import get_app_version_info, get_repo_version
 from market_prices import fetch_market_price
 import mongo_store
 import turso_dbapi
@@ -475,6 +475,69 @@ def _notify_user(
     except Exception as exc:
         app.logger.debug("Notification dispatch skipped: %s", exc)
         return None
+
+
+def _get_vendor_follower_targets(vendor_id: int) -> list[tuple[int, str | None]]:
+    """Return unique (user_id, phone) tuples for customers subscribed to or ordering from this vendor."""
+    targets: dict[int, str | None] = {}
+    for buyer in Buyer.query.filter(Buyer.preferred_vendor_id == vendor_id, Buyer.user_id.isnot(None)).all():
+        targets[int(buyer.user_id)] = buyer.phone
+    buyer_ids = {
+        row[0]
+        for row in db.session.query(Order.buyer_id)
+        .filter(Order.vendor_id == vendor_id, Order.buyer_id.isnot(None))
+        .distinct()
+        .all()
+    }
+    buyer_ids.update(
+        row[0]
+        for row in db.session.query(DemandRequest.buyer_id)
+        .filter(DemandRequest.vendor_id == vendor_id, DemandRequest.buyer_id.isnot(None))
+        .distinct()
+        .all()
+    )
+    if buyer_ids:
+        for buyer in Buyer.query.filter(Buyer.id.in_(buyer_ids), Buyer.user_id.isnot(None)).all():
+            targets.setdefault(int(buyer.user_id), buyer.phone)
+    return list(targets.items())
+
+
+def _notify_vendor_and_followers(
+    vendor: Vendor | None,
+    *,
+    category: str,
+    title: str,
+    vendor_body: str,
+    customer_body: str,
+    metadata: dict | None = None,
+) -> None:
+    """Broadcast a store/catalog/stock update (in-app + FCM push) to both vendor and follower customers."""
+    if vendor is None:
+        return
+    if vendor.user_id:
+        _notify_user(
+            vendor.user_id,
+            role="vendor",
+            category=category,
+            title=title,
+            body=vendor_body,
+            vendor_id=vendor.id,
+            metadata=metadata,
+            vendor_name=vendor.name,
+        )
+    for buyer_uid, _buyer_phone in _get_vendor_follower_targets(vendor.id):
+        if buyer_uid == vendor.user_id:
+            continue
+        _notify_user(
+            buyer_uid,
+            role="customer",
+            category=category,
+            title=title,
+            body=customer_body,
+            vendor_id=vendor.id,
+            metadata=metadata,
+            vendor_name=vendor.name,
+        )
 
 
 def _ensure_order_tracking_code(order: Order) -> str:
@@ -1345,6 +1408,20 @@ def update_vendor(vendor_id):
         vendor.location_lng = lng
 
     db.session.commit()
+    store_fields_changed = [
+        k for k in ("name", "available", "is_mobile", "opening_hours", "upi_id", "location_lat", "location_lng", "payment_qr_url")
+        if k in data
+    ]
+    if store_fields_changed:
+        status_txt = "Open" if vendor.available else "Closed"
+        _notify_vendor_and_followers(
+            vendor,
+            category="store_update",
+            title=f"{vendor.name} · Store updated ({status_txt})",
+            vendor_body=f"Your store settings updated ({status_txt}, hours {vendor.opening_hours}).",
+            customer_body=f"{vendor.name} is now {status_txt} (hours {vendor.opening_hours}).",
+            metadata={"available": bool(vendor.available), "fields": store_fields_changed},
+        )
     if mongo_store.is_enabled():
         mongo_updates = {
             "name": vendor.name,
@@ -1575,6 +1652,19 @@ def add_stock_entry():
         entry.unit_price = data["unit_price"]
 
     db.session.commit()
+    prod_obj = db.session.get(Product, product_id)
+    vendor_obj = db.session.get(Vendor, vendor_id)
+    prod_label = prod_obj.name if prod_obj else f"Product #{product_id}"
+    qty_note = f"{entry.purchased_qty} {prod_obj.unit}" if prod_obj and entry.purchased_qty else "updated"
+    rate_note = f" @ ₹{entry.unit_price:.2f}/{prod_obj.unit}" if prod_obj and entry.unit_price else ""
+    _notify_vendor_and_followers(
+        vendor_obj,
+        category="catalog_update",
+        title=f"Daily stock updated · {prod_label}",
+        vendor_body=f"Logged {prod_label} ({qty_note}{rate_note}) for {stock_date.isoformat()}.",
+        customer_body=f"{vendor_obj.name if vendor_obj else 'Store'} updated fresh stock: {prod_label} ({qty_note}{rate_note}).",
+        metadata={"product_id": product_id, "stock_date": stock_date.isoformat()},
+    )
     return jsonify(entry.to_dict()), 201
 
 
@@ -1641,6 +1731,16 @@ def copy_previous_stock(vendor_id):
         db.session.add(entry)
         created.append(entry)
     db.session.commit()
+    if created:
+        vendor_obj = db.session.get(Vendor, vendor_id)
+        _notify_vendor_and_followers(
+            vendor_obj,
+            category="catalog_update",
+            title=f"Today's stock ready · {len(created)} item(s)",
+            vendor_body=f"Copied {len(created)} item(s) into {target_date.isoformat()} stock.",
+            customer_body=f"{vendor_obj.name if vendor_obj else 'Store'} refreshed {len(created)} fresh produce item(s) for today.",
+            metadata={"copied": len(created), "stock_date": target_date.isoformat()},
+        )
     return jsonify({
         "copied": len(created),
         "source_date": source_date.isoformat(),
@@ -2002,6 +2102,20 @@ def upsert_vendor_product(vendor_id):
     elif "image_url" in data:
         vp.image_url = uploaded_image_url
     db.session.commit()
+    vendor_obj = db.session.get(Vendor, vendor_id)
+    prod_obj = db.session.get(Product, product_id)
+    prod_label = prod_obj.name if prod_obj else f"Product #{product_id}"
+    unit_label = prod_obj.unit if prod_obj else "kg"
+    avail_label = "Available" if vp.available else "Paused"
+    stock_note = f" · Stock: {vp.stock} {unit_label}" if vp.stock is not None else ""
+    _notify_vendor_and_followers(
+        vendor_obj,
+        category="catalog_update",
+        title=f"{prod_label} · {avail_label}",
+        vendor_body=f"{prod_label} saved at ₹{vp.price:.2f}/{unit_label} ({avail_label}{stock_note}).",
+        customer_body=f"{vendor_obj.name if vendor_obj else 'Store'}: {prod_label} is ₹{vp.price:.2f}/{unit_label} ({avail_label}{stock_note}).",
+        metadata={"product_id": product_id, "price": vp.price, "available": bool(vp.available)},
+    )
     return jsonify(vp.to_dict()), 201
 
 
@@ -2201,6 +2315,16 @@ def vendor_chat_catalog(vendor_id):
         f"{row.get('product_name')} ({row.get('category', 'vegetable')}: {row.get('stock', 0)} {row.get('unit', 'kg')})"
         for row in saved_listings
     ]
+    if saved_listings:
+        preview_names = ", ".join(row.get("product_name") or "Item" for row in saved_listings[:4])
+        _notify_vendor_and_followers(
+            vendor_obj,
+            category="catalog_update",
+            title=f"Catalog updated · {len(saved_listings)} item(s)",
+            vendor_body=f"Updated {len(saved_listings)} item(s): {', '.join(summary_parts)}.",
+            customer_body=f"{vendor_obj.name if vendor_obj else 'Store'} updated catalog: {preview_names}" + ("…" if len(saved_listings) > 4 else ""),
+            metadata={"applied_count": len(saved_listings), "stock_date": stock_date.isoformat()},
+        )
     return jsonify({
         "reply": f"Updated {len(saved_listings)} product(s): {', '.join(summary_parts)}." if saved_listings else "Updated 0 product(s).",
         "items": saved_listings,
@@ -2440,9 +2564,23 @@ def vendor_vision_apply(vendor_id):
             saved_stock.append(entry.to_dict())
 
     db.session.commit()
+    applied_total = max(len(saved_catalog), len(saved_stock))
+    if applied_total > 0:
+        vendor_obj = db.session.get(Vendor, vendor_id)
+        item_names = ", ".join(
+            row.get("product_name") or "Item" for row in (saved_catalog or saved_stock)[:4]
+        )
+        _notify_vendor_and_followers(
+            vendor_obj,
+            category="catalog_update",
+            title=f"Fresh produce updated · {applied_total} item(s)",
+            vendor_body=f"Applied {applied_total} item(s) to {target}: {item_names}.",
+            customer_body=f"{vendor_obj.name if vendor_obj else 'Store'} added fresh produce updates: {item_names}.",
+            metadata={"applied_count": applied_total, "target": target},
+        )
     return jsonify({
         "target": target,
-        "applied_count": max(len(saved_catalog), len(saved_stock)),
+        "applied_count": applied_total,
         "catalog_items": saved_catalog,
         "stock_entries": saved_stock,
         "stock_date": stock_date.isoformat(),
@@ -2862,59 +3000,95 @@ def update_order_status(order_id):
     track_url = _order_tracking_url(order)
     payment_mode = data.get("payment_mode") if new_status == "fulfilled" else None
 
-    if user and user.role == "vendor" and order.buyer and order.buyer.user_id:
+    if user and user.role == "vendor":
+        buyer_uid = order.buyer.user_id if order.buyer else None
+        buyer_phone = order.buyer.phone if order.buyer else None
+        buyer_name = order.buyer.name if order.buyer else "Customer"
         if order.status == "accepted":
-            _notify_user(
-                order.buyer.user_id,
-                role="customer",
-                category="order_accepted",
-                title=f"Order #{order.id} accepted",
-                body=f"{vendor_name} accepted your {order.mode} order (₹{order.total_amount:.2f}) and is preparing it.",
-                order_id=order.id,
-                vendor_id=order.vendor_id,
-                metadata={"status": "accepted", "total_amount": order.total_amount},
-                phone=order.buyer.phone,
-                vendor_name=vendor_name,
-                tracking_code=order.tracking_code,
-                tracking_url=track_url,
-            )
-        elif order.status == "fulfilled":
-            _notify_user(
-                order.buyer.user_id,
-                role="customer",
-                category="order_delivered",
-                title=f"Order #{order.id} delivered",
-                body=f"Your order #{order.id} with {vendor_name} is complete ({order.mode}). Thank you for shopping!",
-                order_id=order.id,
-                vendor_id=order.vendor_id,
-                metadata={"status": "fulfilled", "total_amount": order.total_amount},
-                phone=order.buyer.phone,
-                vendor_name=vendor_name,
-                tracking_code=order.tracking_code,
-                tracking_url=track_url,
-            )
-            if payment_mode in {"upi", "cash"} and order.total_amount > 0:
+            if buyer_uid:
                 _notify_user(
-                    order.buyer.user_id,
+                    buyer_uid,
                     role="customer",
-                    category="payment",
-                    title=f"Payment receipt · Order #{order.id}",
-                    body=f"Payment of ₹{order.total_amount:.2f} via {payment_mode.upper()} confirmed by {vendor_name}.",
+                    category="order_accepted",
+                    title=f"Order #{order.id} accepted",
+                    body=f"{vendor_name} accepted your {order.mode} order (₹{order.total_amount:.2f}) and is preparing it.",
                     order_id=order.id,
                     vendor_id=order.vendor_id,
-                    metadata={"amount": order.total_amount, "payment_mode": payment_mode},
-                    phone=order.buyer.phone,
+                    metadata={"status": "accepted", "total_amount": order.total_amount},
+                    phone=buyer_phone,
                     vendor_name=vendor_name,
                     tracking_code=order.tracking_code,
                     tracking_url=track_url,
                 )
+            if vendor and vendor.user_id:
+                _notify_user(
+                    vendor.user_id,
+                    role="vendor",
+                    category="order_accepted",
+                    title=f"Order #{order.id} accepted",
+                    body=f"You accepted {buyer_name}'s {order.mode} order (₹{order.total_amount:.2f}).",
+                    order_id=order.id,
+                    vendor_id=order.vendor_id,
+                    metadata={"status": "accepted", "total_amount": order.total_amount},
+                    phone=vendor.phone,
+                    vendor_name=vendor_name,
+                    tracking_code=order.tracking_code,
+                    tracking_url=track_url,
+                )
+        elif order.status == "fulfilled":
+            if buyer_uid:
+                _notify_user(
+                    buyer_uid,
+                    role="customer",
+                    category="order_delivered",
+                    title=f"Order #{order.id} delivered",
+                    body=f"Your order #{order.id} with {vendor_name} is complete ({order.mode}). Thank you for shopping!",
+                    order_id=order.id,
+                    vendor_id=order.vendor_id,
+                    metadata={"status": "fulfilled", "total_amount": order.total_amount},
+                    phone=buyer_phone,
+                    vendor_name=vendor_name,
+                    tracking_code=order.tracking_code,
+                    tracking_url=track_url,
+                )
+            if vendor and vendor.user_id:
+                _notify_user(
+                    vendor.user_id,
+                    role="vendor",
+                    category="order_delivered",
+                    title=f"Order #{order.id} delivered",
+                    body=f"Completed {order.mode} order #{order.id} for {buyer_name} (₹{order.total_amount:.2f}).",
+                    order_id=order.id,
+                    vendor_id=order.vendor_id,
+                    metadata={"status": "fulfilled", "total_amount": order.total_amount},
+                    phone=vendor.phone,
+                    vendor_name=vendor_name,
+                    tracking_code=order.tracking_code,
+                    tracking_url=track_url,
+                )
+            if payment_mode in {"upi", "cash"} and order.total_amount > 0:
+                if buyer_uid:
+                    _notify_user(
+                        buyer_uid,
+                        role="customer",
+                        category="payment",
+                        title=f"Payment receipt · Order #{order.id}",
+                        body=f"Payment of ₹{order.total_amount:.2f} via {payment_mode.upper()} confirmed by {vendor_name}.",
+                        order_id=order.id,
+                        vendor_id=order.vendor_id,
+                        metadata={"amount": order.total_amount, "payment_mode": payment_mode},
+                        phone=buyer_phone,
+                        vendor_name=vendor_name,
+                        tracking_code=order.tracking_code,
+                        tracking_url=track_url,
+                    )
                 if vendor and vendor.user_id:
                     _notify_user(
                         vendor.user_id,
                         role="vendor",
                         category="payment",
                         title=f"Payment received · Order #{order.id}",
-                        body=f"Recorded ₹{order.total_amount:.2f} via {payment_mode.upper()} from {order.buyer.name}.",
+                        body=f"Recorded ₹{order.total_amount:.2f} via {payment_mode.upper()} from {buyer_name}.",
                         order_id=order.id,
                         vendor_id=order.vendor_id,
                         metadata={"amount": order.total_amount, "payment_mode": payment_mode},
@@ -2924,20 +3098,36 @@ def update_order_status(order_id):
                         tracking_url=track_url,
                     )
         elif order.status == "cancelled":
-            _notify_user(
-                order.buyer.user_id,
-                role="customer",
-                category="order_cancelled",
-                title=f"Order #{order.id} cancelled",
-                body=f"Order #{order.id} was cancelled by {vendor_name}.",
-                order_id=order.id,
-                vendor_id=order.vendor_id,
-                metadata={"status": "cancelled"},
-                phone=order.buyer.phone,
-                vendor_name=vendor_name,
-                tracking_code=order.tracking_code,
-                tracking_url=track_url,
-            )
+            if buyer_uid:
+                _notify_user(
+                    buyer_uid,
+                    role="customer",
+                    category="order_cancelled",
+                    title=f"Order #{order.id} cancelled",
+                    body=f"Order #{order.id} was cancelled by {vendor_name}.",
+                    order_id=order.id,
+                    vendor_id=order.vendor_id,
+                    metadata={"status": "cancelled"},
+                    phone=buyer_phone,
+                    vendor_name=vendor_name,
+                    tracking_code=order.tracking_code,
+                    tracking_url=track_url,
+                )
+            if vendor and vendor.user_id:
+                _notify_user(
+                    vendor.user_id,
+                    role="vendor",
+                    category="order_cancelled",
+                    title=f"Order #{order.id} cancelled",
+                    body=f"Cancelled Order #{order.id} ({buyer_name}).",
+                    order_id=order.id,
+                    vendor_id=order.vendor_id,
+                    metadata={"status": "cancelled"},
+                    phone=vendor.phone,
+                    vendor_name=vendor_name,
+                    tracking_code=order.tracking_code,
+                    tracking_url=track_url,
+                )
     elif user and user.role == "customer":
         if vendor and vendor.user_id:
             _notify_user(
@@ -3030,11 +3220,12 @@ def update_order_tracking(order_id):
     vendor = db.session.get(Vendor, order.vendor_id)
     vendor_name = vendor.name if vendor else "Vendor"
     track_url = _order_tracking_url(order)
+    notif_cat = "order_delivered" if stage == "delivered" else "delivery_update"
     if order.buyer and order.buyer.user_id:
         _notify_user(
             order.buyer.user_id,
             role="customer",
-            category="order_delivered" if stage == "delivered" else "delivery_update",
+            category=notif_cat,
             title=title,
             body=f"{vendor_name}: {desc}",
             order_id=order.id,
@@ -3056,6 +3247,36 @@ def update_order_tracking(order_id):
                 vendor_id=order.vendor_id,
                 metadata={"amount": order.total_amount, "payment_mode": payment_mode},
                 phone=order.buyer.phone,
+                vendor_name=vendor_name,
+                tracking_code=order.tracking_code,
+                tracking_url=track_url,
+            )
+    if vendor and vendor.user_id:
+        _notify_user(
+            vendor.user_id,
+            role="vendor",
+            category=notif_cat,
+            title=title,
+            body=f"Order #{order.id} stage updated: {desc}",
+            order_id=order.id,
+            vendor_id=order.vendor_id,
+            metadata={"stage": stage, "status": order.status},
+            phone=vendor.phone,
+            vendor_name=vendor_name,
+            tracking_code=order.tracking_code,
+            tracking_url=track_url,
+        )
+        if stage == "delivered" and not was_fulfilled and payment_mode in {"upi", "cash"} and order.total_amount > 0:
+            _notify_user(
+                vendor.user_id,
+                role="vendor",
+                category="payment",
+                title=f"Payment received · Order #{order.id}",
+                body=f"Recorded ₹{order.total_amount:.2f} via {payment_mode.upper()} for Order #{order.id}.",
+                order_id=order.id,
+                vendor_id=order.vendor_id,
+                metadata={"amount": order.total_amount, "payment_mode": payment_mode},
+                phone=vendor.phone,
                 vendor_name=vendor_name,
                 tracking_code=order.tracking_code,
                 tracking_url=track_url,
@@ -3294,10 +3515,11 @@ def confirm_demand_request(request_id):
     if data.get("token_paid"):
         req_entry.payment_status = "token_paid"
     db.session.commit()
+    vendor_obj = g.current_user.vendor_profile
+    vendor_name = vendor_obj.name if vendor_obj else "Vendor"
+    prod_name = req_entry.product.name if req_entry.product else "produce"
+    token_note = " Token UPI payment marked paid." if data.get("token_paid") else ""
     if req_entry.buyer and req_entry.buyer.user_id:
-        vendor_name = g.current_user.vendor_profile.name if g.current_user.vendor_profile else "Vendor"
-        prod_name = req_entry.product.name if req_entry.product else "produce"
-        token_note = " Token UPI payment marked paid." if data.get("token_paid") else ""
         _notify_user(
             req_entry.buyer.user_id,
             role="customer",
@@ -3311,6 +3533,23 @@ def confirm_demand_request(request_id):
                 "requested_for_date": req_entry.requested_for_date.isoformat(),
             },
             phone=req_entry.buyer.phone,
+            vendor_name=vendor_name,
+        )
+    if vendor_obj and vendor_obj.user_id:
+        _notify_user(
+            vendor_obj.user_id,
+            role="vendor",
+            category="preorder_confirmed",
+            title=f"Pre-order #{req_entry.id} confirmed",
+            body=f"Confirmed {prod_name} ({req_entry.quantity}) for {req_entry.buyer.name if req_entry.buyer else 'Customer'} ({req_entry.requested_for_date.isoformat()}).{token_note}",
+            vendor_id=req_entry.vendor_id,
+            metadata={
+                "demand_id": req_entry.id,
+                "token_paid": bool(data.get("token_paid")),
+                "requested_for_date": req_entry.requested_for_date.isoformat(),
+            },
+            phone=vendor_obj.phone,
+            vendor_name=vendor_name,
         )
     return jsonify(req_entry.to_dict())
 
@@ -4210,6 +4449,7 @@ def health():
     """
     return jsonify({
         "status": "ok",
+        "version": get_repo_version(),
         "storage": get_storage_status(),
         "fcm_configured": is_fcm_configured(),
         "vision_enabled": is_vision_enabled(),

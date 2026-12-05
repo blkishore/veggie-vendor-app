@@ -6,7 +6,7 @@ import app_version
 def test_parse_release_version():
     payload = {
         "name": "Veggie Vendor Android APK (Latest)",
-        "body": "Latest Android `.apk`.\nBuild: #42 | Version: 1.0.42\nTap to install.",
+        "body": "Latest Android `.apk`.\nBuild: #42 | Version: 1.0.42\nNotes: Fix push notifications & checkout.\nTap to install.",
         "published_at": "2026-11-29T21:00:00Z",
         "assets": [
             {
@@ -18,7 +18,9 @@ def test_parse_release_version():
     parsed = app_version.parse_release_version(payload, fallback_url="https://fallback.invalid/app.apk")
     assert parsed["latest_build"] == 42
     assert parsed["latest_version"] == "1.0.42"
+    assert parsed["release_notes"] == "Fix push notifications & checkout."
     assert parsed["apk_url"].endswith("veggie-vendor.apk")
+    assert len(app_version.get_repo_version()) >= 3
 
 
 def test_app_version_endpoint_with_env_and_github_fetch(client, monkeypatch):

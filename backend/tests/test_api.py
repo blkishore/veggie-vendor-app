@@ -1147,14 +1147,32 @@ def test_end_to_end_order_booking_status_payment_and_direct_messages(client, see
     assert any(m["category"] == "order_new" and m["order_id"] == order_id for m in v_inbox["messages"])
     assert any(m["category"] == "order_booking" and m["order_id"] == order_id for m in c_inbox["messages"])
 
-    # 2. Vendor accepts -> Customer gets order_accepted
+    # 2. Vendor accepts -> both Customer and Vendor get order_accepted
     assert client.patch(
         f"/api/orders/{order_id}/status",
         headers=vendor_headers,
         json={"status": "accepted"},
     ).status_code == 200
     c_inbox_acc = client.get("/api/messages", headers=buyer_headers).get_json()
+    v_inbox_acc = client.get("/api/messages", headers=vendor_headers).get_json()
     assert any(m["category"] == "order_accepted" and m["order_id"] == order_id for m in c_inbox_acc["messages"])
+    assert any(m["category"] == "order_accepted" and m["order_id"] == order_id for m in v_inbox_acc["messages"])
+
+    # 2b. Vendor updates store & catalog -> both Vendor and linked Customer receive updates
+    assert client.patch(
+        f"/api/vendors/{seeded['vendor_id']}",
+        headers=vendor_headers,
+        json={"opening_hours": "08:00-21:00"},
+    ).status_code == 200
+    assert client.post(
+        f"/api/vendors/{seeded['vendor_id']}/catalog",
+        headers=vendor_headers,
+        json={"product_id": seeded["product_id"], "price": 45, "stock": 15, "available": True},
+    ).status_code == 201
+    c_store_cats = {m["category"] for m in client.get("/api/messages", headers=buyer_headers).get_json()["messages"]}
+    v_store_cats = {m["category"] for m in client.get("/api/messages", headers=vendor_headers).get_json()["messages"]}
+    assert {"store_update", "catalog_update"} <= c_store_cats
+    assert {"store_update", "catalog_update"} <= v_store_cats
 
     # 3. Vendor fulfills with UPI -> Customer gets order_delivered + payment receipt, Vendor gets payment receipt
     assert client.patch(

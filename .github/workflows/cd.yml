@@ -165,8 +165,10 @@ jobs:
         env:
           VITE_API_BASE: ${{ inputs.api_base || vars.VITE_API_BASE || 'https://veggie-vendor-app.onrender.com/api' }}
           VITE_APP_BUILD: ${{ github.run_number }}
-          VITE_APP_VERSION: 1.0.${{ github.run_number }}
-        run: npm run build
+        run: |
+          BASE_VER=$(cut -d. -f1-2 ../VERSION | tr -d '[:space:]')
+          export VITE_APP_VERSION="${BASE_VER:-1.1}.${{ github.run_number }}"
+          npm run build
       - uses: actions/upload-artifact@v4
         with:
           name: veggie-vendor-web-dist

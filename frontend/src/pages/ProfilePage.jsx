@@ -1,12 +1,16 @@
 import { useState } from "react";
 import { api } from "../api.js";
 import PasswordInput from "../components/PasswordInput.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
 import { useLanguage } from "../context/LanguageContext.jsx";
+import { getCurrentAppBuild, getCurrentAppVersion } from "../utils/appUpdate.js";
 
 export default function ProfilePage({ user, profile }) {
   const { t } = useLanguage();
+  const { appUpdate, appVersionInfo, refreshAppVersion } = useAuth();
   const profileName = profile?.name || user.name;
   const [openChange, setOpenChange] = useState(false);
+  const [checkingVersion, setCheckingVersion] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
   const [saving, setSaving] = useState(false);
   const [pwError, setPwError] = useState(null);
@@ -75,6 +79,38 @@ export default function ProfilePage({ user, profile }) {
         <div>
           <div className="field-label">{t("profile.phone")}</div>
           <div className="profile-value">{user.phone}</div>
+        </div>
+        <div>
+          <div className="field-label">{t("profile.appVersion")}</div>
+          <div className="profile-value order-actions" style={{ gap: "8px", flexWrap: "wrap" }}>
+            <span>
+              v{getCurrentAppBuild() > 0 ? getCurrentAppVersion() : (appVersionInfo?.app_version || appVersionInfo?.latest_version || getCurrentAppVersion())}
+              {getCurrentAppBuild() > 0 ? ` (#${getCurrentAppBuild()})` : ""}
+            </span>
+            <button
+              type="button"
+              className="ghost chat-speak-btn"
+              disabled={checkingVersion}
+              onClick={async () => {
+                setCheckingVersion(true);
+                await refreshAppVersion(true);
+                setCheckingVersion(false);
+              }}
+            >
+              {checkingVersion ? t("common.pleaseWait") : `🔄 ${t("update.checkNow")}`}
+            </button>
+            {appUpdate?.updateAvailable && appUpdate.apkUrl && (
+              <a
+                className="primary chat-speak-btn"
+                style={{ textDecoration: "none" }}
+                href={appUpdate.apkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                ⬇️ {t("update.downloadBtn")} (v{appUpdate.latestVersion})
+              </a>
+            )}
+          </div>
         </div>
       </div>
 

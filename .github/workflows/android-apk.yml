@@ -42,6 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
 
       - uses: actions/setup-node@v4
         with:
@@ -67,12 +69,24 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
+      - name: Resolve semantic version & release notes
+        id: meta
+        run: |
+          BASE_VER=$(cut -d. -f1-2 VERSION | tr -d '[:space:]')
+          BASE_VER=${BASE_VER:-1.1}
+          BUILD_NUM="${{ inputs.build_number || github.run_number }}"
+          APP_VER="${BASE_VER}.${BUILD_NUM}"
+          NOTES=$(git log -n 3 --no-merges --pretty=format:"%s" | paste -sd "; " - | cut -c1-240)
+          echo "build_num=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "app_version=$APP_VER" >> "$GITHUB_OUTPUT"
+          echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies and build web bundle
         working-directory: frontend
         env:
           VITE_API_BASE: ${{ inputs.api_base || vars.VITE_API_BASE || 'https://veggie-vendor-app.onrender.com/api' }}
-          VITE_APP_BUILD: ${{ inputs.build_number || github.run_number }}
-          VITE_APP_VERSION: 1.0.${{ inputs.build_number || github.run_number }}
+          VITE_APP_BUILD: ${{ steps.meta.outputs.build_num }}
+          VITE_APP_VERSION: ${{ steps.meta.outputs.app_version }}
           VITE_DISABLE_PWA: "true"
         run: |
           npm ci
@@ -91,13 +105,14 @@ jobs:
       - name: Build Android Debug APK
         working-directory: frontend/android
         env:
-          APP_BUILD_NUM: ${{ inputs.build_number || github.run_number }}
+          APP_BUILD_NUM: ${{ steps.meta.outputs.build_num }}
+          APP_VER_NAME: ${{ steps.meta.outputs.app_version }}
         run: |
           chmod +x gradlew
           for attempt in 1 2 3; do
             if ./gradlew assembleDebug --no-daemon --max-workers=2 \
               -PappVersionCode="$APP_BUILD_NUM" \
-              -PappVersionName="1.0.$APP_BUILD_NUM"; then
+              -PappVersionName="$APP_VER_NAME"; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -113,6 +128,15 @@ jobs:
           name: veggie-vendor-apk
           path: frontend/android/veggie-vendor.apk
 
+      - name: Tag versioned release in Git
+        if: github.ref == 'refs/heads/main' && inputs.publish_release == true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TAG="v${{ steps.meta.outputs.app_version }}"
+          git tag -f "$TAG"
+          git push origin "refs/tags/$TAG" --force
+
       - name: Publish downloadable GitHub Release
         if: github.ref == 'refs/heads/main' && inputs.publish_release == true
         uses: softprops/action-gh-release@v2
@@ -121,7 +145,8 @@ jobs:
           name: Veggie Vendor Android APK (Latest)
           body: |
             Latest Android `.apk` built automatically from `main` pointing to `${{ inputs.api_base || vars.VITE_API_BASE || 'https://veggie-vendor-app.onrender.com/api' }}`.
-            Build: #${{ inputs.build_number || github.run_number }} | Version: 1.0.${{ inputs.build_number || github.run_number }}
+            Build: #${{ steps.meta.outputs.build_num }} | Version: ${{ steps.meta.outputs.app_version }}
+            Notes: ${{ steps.meta.outputs.notes }}
             Enable "Install unknown apps" on Android if prompted when installing.
           files: frontend/android/veggie-vendor.apk
           overwrite_files: true

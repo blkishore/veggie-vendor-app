@@ -16,6 +16,9 @@ const CATEGORY_CLASS = {
   preorder_new: "pending",
   preorder_booking: "confirmed",
   preorder_confirmed: "confirmed",
+  store_update: "confirmed",
+  catalog_update: "confirmed",
+  security: "pending",
   direct_message: "pending",
 };
 

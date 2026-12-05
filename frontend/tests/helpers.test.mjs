@@ -184,4 +184,8 @@ test("appUpdate helpers detect newer server build and enforce min_supported_buil
   assert.equal(translate("en", "messages.testPush"), "Test Push");
   assert.equal(translate("ta", "cart.deliveryAddressRequired").length > 0, true);
   assert.equal(translate("hi", "messages.pushNeedsSetup").length > 0, true);
+  assert.equal(translate("en", "messages.cat.store_update"), "Store Update");
+  assert.equal(translate("en", "messages.cat.catalog_update"), "Catalog & Stock");
+  assert.equal(translate("ta", "profile.appVersion").length > 0, true);
+  assert.equal(translate("hi", "profile.appVersion").length > 0, true);
 });
