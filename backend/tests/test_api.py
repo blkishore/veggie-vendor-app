@@ -17,8 +17,13 @@ def test_health(client):
     assert resp.get_json()["status"] == "ok"
 
 
-def test_public_legal_and_data_deletion_pages(client):
-    for path in ("/data-deletion", "/api/data-deletion"):
+def test_public_legal_and_data_deletion_pages(client, monkeypatch):
+    import base64
+    import hashlib
+    import hmac
+    import json
+
+    for path in ("/data-deletion", "/api/data-deletion", "/data-deletion?confirmation=vvdel_123"):
         r = client.get(path)
         assert r.status_code == 200
         assert "Data Deletion Instructions" in r.get_data(as_text=True)
@@ -27,6 +32,31 @@ def test_public_legal_and_data_deletion_pages(client):
         r = client.get(path)
         assert r.status_code == 200
         assert "Privacy Policy" in r.get_data(as_text=True)
+
+    # Meta data deletion callback GET probe & signed_request POST verification
+    monkeypatch.setenv("WHATSAPP_APP_SECRET", "meta-test-secret")
+    assert client.get("/data-deletion-callback").status_code == 200
+    assert client.post("/api/meta/data-deletion", data={"signed_request": "bad.sig"}).status_code == 400
+
+    payload_b64 = base64.urlsafe_b64encode(
+        json.dumps({"user_id": "99887766", "algorithm": "HMAC-SHA256"}).encode("utf-8")
+    ).rstrip(b"=").decode("ascii")
+    sig_b64 = base64.urlsafe_b64encode(
+        hmac.new(b"meta-test-secret", payload_b64.encode("ascii"), hashlib.sha256).digest()
+    ).rstrip(b"=").decode("ascii")
+
+    cb = client.post(
+        "/data-deletion-callback",
+        data={"signed_request": f"{sig_b64}.{payload_b64}"},
+    )
+    assert cb.status_code == 200
+    cb_json = cb.get_json()
+    assert cb_json["confirmation_code"].startswith("vvdel_")
+    assert f"confirmation={cb_json['confirmation_code']}" in cb_json["url"]
+
+    confirm_page = client.get(f"/data-deletion?confirmation={cb_json['confirmation_code']}")
+    assert confirm_page.status_code == 200
+    assert cb_json["confirmation_code"] in confirm_page.get_data(as_text=True)
 
 
 def test_list_products_empty(client):

@@ -1,8 +1,10 @@
 """Multi-channel notification, branded WhatsApp alerts, and live tracking URL dispatcher."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
@@ -89,6 +91,25 @@ def verify_whatsapp_webhook_signature(raw_body: bytes, signature_header: str) ->
         app_secret.encode("utf-8"), raw_body, hashlib.sha256
     ).hexdigest()
     return hmac.compare_digest(expected, signature_header.strip())
+
+
+def parse_meta_signed_request(signed_request: str, app_secret: str) -> dict[str, Any] | None:
+    """Decode and HMAC-SHA256 verify a Meta Platform `signed_request` payload."""
+    if not signed_request or not app_secret or "." not in signed_request:
+        return None
+    try:
+        encoded_sig, encoded_payload = signed_request.split(".", 1)
+        sig = base64.urlsafe_b64decode(encoded_sig + "=" * (-len(encoded_sig) % 4))
+        payload_bytes = base64.urlsafe_b64decode(encoded_payload + "=" * (-len(encoded_payload) % 4))
+        expected_sig = hmac.new(
+            app_secret.encode("utf-8"), encoded_payload.encode("ascii"), hashlib.sha256
+        ).digest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        data = json.loads(payload_bytes.decode("utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
 
 
 def is_twilio_configured() -> bool:

@@ -50,6 +50,7 @@ from messaging import (
     get_brand_name,
     get_messaging_channels_status,
     get_whatsapp_activate_url,
+    parse_meta_signed_request,
     send_whatsapp_text_reply,
     verify_whatsapp_webhook_signature,
 )
@@ -4719,7 +4720,106 @@ def data_deletion_instructions():
   </main>
 </body>
 </html>"""
+    confirmation_code = str(request.args.get("confirmation") or "").strip()[:64]
+    confirmation_banner = (
+        f"<div class='confirm-box'><strong>Request Recorded:</strong> Confirmation code "
+        f"<code>{escape(confirmation_code)}</code>. Associated data is queued for deletion within 7 days.</div>"
+        if confirmation_code
+        else ""
+    )
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Veggie Vendor — Data Deletion Instructions</title>
+  <style>
+    body {{ font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: #f5f7f3; color: #1d2b24; line-height: 1.6; }}
+    main {{ max-width: 720px; margin: 0 auto; background: #fff; padding: 28px; border-radius: 16px; border: 1px solid #e1e8e1; }}
+    h1 {{ color: #173c2c; margin-top: 0; font-size: 24px; }}
+    h2 {{ color: #205239; font-size: 17px; margin-top: 22px; }}
+    .confirm-box {{ background: #e9f4ec; border: 1px solid #b4dfc0; color: #173c2c; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }}
+    ol {{ padding-left: 20px; }}
+    li {{ margin-bottom: 10px; }}
+    a {{ color: #2d6a48; }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Veggie Vendor — User Data Deletion Instructions</h1>
+    {confirmation_banner}
+    <p>You can permanently delete your Veggie Vendor account and all associated personal data (profile, phone number, orders, stock entries, uploaded photos, and notification tokens) at any time.</p>
+    <h2>How to Request Account &amp; Data Deletion</h2>
+    <ol>
+      <li><strong>In-App Request:</strong> Sign in to the Veggie Vendor web or Android app, open <em>Support &amp; Feedback</em>, select <strong>Account Support</strong>, and submit a request stating <em>"Delete my account and data"</em> with your registered phone number and role (Customer or Vendor).</li>
+      <li><strong>WhatsApp / Direct Support:</strong> If you interacted via WhatsApp Cloud notifications or cannot sign in, reply requesting <em>account deletion</em> along with your registered phone number.</li>
+      <li><strong>Deletion Scope &amp; Timeline:</strong> Verified requests delete your user account, vendor/customer profile, active device tokens, notification inbox, and stored uploads across SQL/MongoDB databases within <strong>7 days</strong>.</li>
+    </ol>
+    <p><a href="/privacy-policy">Read Privacy Policy</a></p>
+  </main>
+</body>
+</html>"""
     return Response(html, status=200, mimetype="text/html")
+
+
+@app.route("/api/meta/data-deletion", methods=["GET", "POST"])
+@app.route("/data-deletion-callback", methods=["GET", "POST"])
+def meta_data_deletion_callback():
+    """Meta Platform Data Deletion Callback URL (verifies signed_request and returns status URL + code)."""
+    base_url = (
+        os.environ.get("PUBLIC_APP_URL", "").strip().rstrip("/")
+        or request.host_url.rstrip("/")
+    )
+    if request.method == "GET":
+        return jsonify({
+            "status": "ok",
+            "instructions_url": f"{base_url}/data-deletion",
+        })
+
+    app_secret = os.environ.get("WHATSAPP_APP_SECRET", "").strip()
+    if not app_secret:
+        return jsonify({
+            "error": "meta_app_secret_unconfigured",
+            "message": "WHATSAPP_APP_SECRET must be set to verify signed Meta deletion callbacks.",
+        }), 503
+
+    body = request.get_json(silent=True) or {}
+    signed_req = str(
+        request.form.get("signed_request")
+        or (body.get("signed_request") if isinstance(body, dict) else "")
+        or ""
+    ).strip()
+    parsed = parse_meta_signed_request(signed_req, app_secret)
+    if parsed is None:
+        return jsonify({"error": "invalid_signed_request"}), 400
+
+    meta_uid = str(parsed.get("user_id") or "").strip()
+    confirmation_code = f"vvdel_{secrets.token_hex(6)}"
+    app.logger.info(
+        "Meta data deletion callback received (meta_user_id=%r confirmation_code=%s)",
+        meta_uid,
+        confirmation_code,
+    )
+    try:
+        db.session.add(
+            SupportFeedback(
+                user_name=f"Meta User {meta_uid}"[:120] if meta_uid else "Meta Deletion Callback",
+                role="customer",
+                category="account_deletion",
+                subject=f"Meta deletion callback ({confirmation_code})",
+                message=f"Automated Meta data deletion request received. Confirmation code: {confirmation_code}",
+                page_context="meta-data-deletion-callback",
+                status="received",
+            )
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+    return jsonify({
+        "url": f"{base_url}/data-deletion?confirmation={confirmation_code}",
+        "confirmation_code": confirmation_code,
+    })
 
 
 @app.get("/privacy-policy")
