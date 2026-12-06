@@ -1498,7 +1498,9 @@ def test_whatsapp_webhook_and_activate_url(client, seeded, monkeypatch):
     assert sent_payloads[0]["template"]["name"] == "jaspers_market_order_confirmation_v1"
     assert sent_payloads[0]["template"]["language"]["code"] == "en_US"
     body_params = sent_payloads[0]["template"]["components"][0]["parameters"]
-    assert "\n" not in body_params[0]["text"] and "\t" not in body_params[1]["text"]
+    assert len(body_params) == 3
+    assert body_params[0]["text"] == "Veggie Vendor"
+    assert "\n" not in body_params[1]["text"] and "\t" not in body_params[2]["text"]
 
 
 def test_password_reset_requires_otp_prevents_enumeration_and_change_password(client, seeded, monkeypatch):

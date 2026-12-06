@@ -139,27 +139,66 @@ def _send_whatsapp_cloud_message(
 
     url = f"https://graph.facebook.com/v21.0/{phone_number_id}/messages"
     template_name = os.environ.get("WHATSAPP_TEMPLATE_NAME", "").strip()
-    default_lang = "en_US" if template_name == "jaspers_market_order_confirmation_v1" else "en"
+    default_lang = (
+        "en_US"
+        if template_name in {
+            "jaspers_market_order_confirmation_v1",
+            "jaspers_market_image_cta_v1",
+            "jaspers_market_plain_text_v1",
+            "hello_world",
+        }
+        else "en"
+    )
     template_lang = os.environ.get("WHATSAPP_TEMPLATE_LANG", default_lang).strip() or default_lang
     to_digits = phone_e164.lstrip("+")
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
     if template_name:
-        param1 = re.sub(r"\s+", " ", f"{brand_name}: {title}").strip()[:120]
-        param2 = re.sub(r"\s+", " ", f"{body} {tracking_url or ''}").strip()[:500]
-        params = [
-            {"type": "text", "text": param1 or "Veggie Vendor"},
-            {"type": "text", "text": param2 or "-"},
-        ]
+        param_brand = re.sub(r"\s+", " ", f"{brand_name or 'Veggie Vendor'}").strip()[:100] or "Veggie Vendor"
+        param_title = re.sub(r"\s+", " ", f"{title or ''}").strip()[:120] or "-"
+        param_body = re.sub(r"\s+", " ", f"{body} {tracking_url or ''}").strip()[:500] or "-"
+        raw_count = os.environ.get("WHATSAPP_TEMPLATE_PARAM_COUNT", "").strip()
+        if raw_count.isdigit():
+            param_count = int(raw_count)
+        elif template_name == "jaspers_market_order_confirmation_v1":
+            param_count = 3
+        elif template_name in {"hello_world", "jaspers_market_plain_text_v1", "jaspers_market_image_cta_v1"}:
+            param_count = 0
+        else:
+            param_count = 2
+
+        template_obj: dict[str, Any] = {
+            "name": template_name,
+            "language": {"code": template_lang},
+        }
+        if param_count >= 3:
+            template_obj["components"] = [{
+                "type": "body",
+                "parameters": [
+                    {"type": "text", "text": param_brand},
+                    {"type": "text", "text": param_title},
+                    {"type": "text", "text": param_body},
+                ],
+            }]
+        elif param_count == 2:
+            template_obj["components"] = [{
+                "type": "body",
+                "parameters": [
+                    {"type": "text", "text": re.sub(r"\s+", " ", f"{param_brand}: {param_title}").strip()[:120]},
+                    {"type": "text", "text": param_body},
+                ],
+            }]
+        elif param_count == 1:
+            template_obj["components"] = [{
+                "type": "body",
+                "parameters": [{"type": "text", "text": param_body}],
+            }]
+
         payload: dict[str, Any] = {
             "messaging_product": "whatsapp",
             "to": to_digits,
             "type": "template",
-            "template": {
-                "name": template_name,
-                "language": {"code": template_lang},
-                "components": [{"type": "body", "parameters": params}],
-            },
+            "template": template_obj,
         }
     else:
         payload = {
