@@ -33,6 +33,7 @@ from migrations import (  # noqa: E402
 )
 from models import (  # noqa: E402
     Buyer,
+    CreditEntry,
     DailyStock,
     DemandRequest,
     DeviceToken,
@@ -64,6 +65,7 @@ STATUS_MODELS = [
     OrderEvent,
     DemandRequest,
     Transaction,
+    CreditEntry,
     VendorPhoto,
     NotificationMessage,
     DeviceToken,
@@ -82,6 +84,7 @@ USER_OWNED_MODELS = [
     VendorProduct,
     VendorPhoto,
     Transaction,
+    CreditEntry,
     NotificationMessage,
     DeviceToken,
     PasswordResetCode,
@@ -340,6 +343,11 @@ def delete_user_records(
                 Transaction.buyer_id.in_(buyer_ids) if buyer_ids else None,
             ])
             sql_deleted["transactions"] = _delete_where(Transaction, cond)
+
+        if "credit_entries" in existing_tables and vendor_ids:
+            sql_deleted["credit_entries"] = _delete_where(
+                CreditEntry, CreditEntry.vendor_id.in_(vendor_ids)
+            )
 
         if "notifications" in existing_tables and (user_ids or vendor_ids):
             cond = _combine_or([

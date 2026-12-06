@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { LANGUAGES, useLanguage } from "../context/LanguageContext.jsx";
+import { usePreferences } from "../context/PreferencesContext.jsx";
 import { getCurrentAppBuild, getCurrentAppVersion } from "../utils/appUpdate.js";
 import { fallbackBackPath, getNavConfig } from "../utils/navigation.js";
 import NotificationBell from "./NotificationBell.jsx";
 
 export default function AppHeader({ user, onLogout }) {
   const { lang, setLang, t } = useLanguage();
+  const { darkMode, toggleDarkMode, lowDataMode, toggleLowDataMode } = usePreferences();
   const {
     auth,
     pushBanner,
@@ -148,6 +150,26 @@ export default function AppHeader({ user, onLogout }) {
           </nav>
 
           <div className="topbar-actions app-header-controls">
+            <button
+              type="button"
+              className={`ghost header-icon-btn pref-toggle-btn${darkMode ? " is-open" : ""}`}
+              onClick={toggleDarkMode}
+              aria-pressed={darkMode}
+              aria-label={t("ui.darkMode")}
+              title={t("ui.darkMode")}
+            >
+              <span aria-hidden="true">{darkMode ? "☀️" : "🌙"}</span>
+            </button>
+            <button
+              type="button"
+              className={`ghost header-icon-btn pref-toggle-btn hide-xs${lowDataMode ? " is-open" : ""}`}
+              onClick={toggleLowDataMode}
+              aria-pressed={lowDataMode}
+              aria-label={t("ui.lowDataMode")}
+              title={t("ui.lowDataMode")}
+            >
+              <span aria-hidden="true">{lowDataMode ? "📶" : "🖼️"}</span>
+            </button>
             {user && <NotificationBell />}
 
             <div className="profile-menu-anchor">
@@ -387,6 +409,24 @@ export default function AppHeader({ user, onLogout }) {
                     {entry.label}
                   </button>
                 ))}
+              </div>
+              <div className="button-row" style={{ marginTop: "10px" }}>
+                <button
+                  type="button"
+                  className={`ghost btn-compact${darkMode ? " active" : ""}`}
+                  onClick={toggleDarkMode}
+                  aria-pressed={darkMode}
+                >
+                  {darkMode ? "☀️" : "🌙"} {t("ui.darkMode")}
+                </button>
+                <button
+                  type="button"
+                  className={`ghost btn-compact${lowDataMode ? " active" : ""}`}
+                  onClick={toggleLowDataMode}
+                  aria-pressed={lowDataMode}
+                >
+                  📶 {t("ui.lowDataMode")}
+                </button>
               </div>
             </div>
 

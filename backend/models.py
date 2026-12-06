@@ -586,3 +586,36 @@ class SupportFeedback(db.Model):
             "status": self.status,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
+
+class CreditEntry(db.Model):
+    """Customer credit ("udhaar") balance ledger tracked per vendor stall."""
+
+    __tablename__ = "credit_entries"
+
+    id = db.Column(db.Integer, primary_key=True)
+    vendor_id = db.Column(db.Integer, db.ForeignKey("vendors.id"), nullable=False, index=True)
+    customer_name = db.Column(db.String(120), nullable=False)
+    customer_phone = db.Column(db.String(30))
+    amount = db.Column(db.Float, nullable=False)
+    note = db.Column(db.String(240))
+    status = db.Column(db.String(20), nullable=False, default="unpaid")
+    paid_mode = db.Column(db.String(20))
+    paid_at = db.Column(db.DateTime)
+    created_at = db.Column(
+        db.DateTime, default=lambda: datetime.now(timezone.utc)
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "vendor_id": self.vendor_id,
+            "customer_name": self.customer_name,
+            "customer_phone": self.customer_phone,
+            "amount": self.amount,
+            "note": self.note,
+            "status": self.status,
+            "paid_mode": self.paid_mode,
+            "paid_at": self.paid_at.isoformat() if self.paid_at else None,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }

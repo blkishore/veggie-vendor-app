@@ -3635,4 +3635,207 @@ label.ghost.camera-trigger {
   }
 }
 
+/* -------- Weekly Profit SVG Chart & Best/Worst Strip -------- */
+.trend-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trend-svg-chart {
+  width: 100%;
+  height: auto;
+  max-height: 170px;
+  color: var(--ink);
+  overflow: visible;
+}
+
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-muted);
+}
+
+.trend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.swatch-rev {
+  background: #9fd3ad;
+}
+
+.swatch-prof {
+  background: #1f5a3e;
+}
+
+.best-worst-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.best-worst-box {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+/* -------- Floating Voice Quick Entry FAB -------- */
+.vendor-voice-fab-wrap {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right, 14px));
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  z-index: 54;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.vendor-voice-fab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #173c2c 0%, #245c42 100%);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 750;
+  box-shadow: 0 14px 30px rgb(16 40 24 / 28%);
+}
+
+.vendor-voice-fab.is-recording {
+  background: #b73527;
+  box-shadow: 0 0 0 6px rgb(183 53 39 / 24%);
+}
+
+.vendor-voice-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  box-shadow: 0 10px 24px rgb(16 40 24 / 18%);
+}
+
+.vendor-voice-toast.is-error {
+  border-color: #f1c9c1;
+  background: var(--red-100);
+  color: var(--red-800);
+}
+
+/* -------- Low-Data Mode -------- */
+[data-low-data="true"] .produce-media,
+[data-low-data="true"] .upload-preview,
+[data-low-data="true"] .gallery-card img {
+  display: none !important;
+}
+
+[data-low-data="true"] .product-card::before {
+  content: "📶 Text mode";
+  display: inline-block;
+  width: fit-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+/* -------- Dark Mode (Pre-Dawn Market Friendly) -------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0e1612;
+  --surface: #17231c;
+  --surface-soft: #1d2d24;
+  --ink: #e8f2eb;
+  --ink-muted: #9eb5a6;
+  --line: #293e31;
+}
+
+[data-theme="dark"] body {
+  background:
+    radial-gradient(ellipse at 12% 0%, rgb(34 86 58 / 28%), transparent 34rem),
+    var(--page);
+  color: var(--ink);
+}
+
+[data-theme="dark"] .app-header-sticky,
+[data-theme="dark"] .app-footer-bar,
+[data-theme="dark"] .app-drawer,
+[data-theme="dark"] .profile-popover {
+  background: rgb(20 32 25 / 95%);
+  border-color: var(--line);
+}
+
+[data-theme="dark"] .page-hero-band,
+[data-theme="dark"] .task-surface {
+  background: linear-gradient(145deg, #17241d 0%, #1d2e25 100%);
+  border-color: var(--line);
+}
+
+[data-theme="dark"] .card h2,
+[data-theme="dark"] .card h3,
+[data-theme="dark"] .card h4,
+[data-theme="dark"] .page-hero-band h2,
+[data-theme="dark"] .product-name,
+[data-theme="dark"] .produce-price-main,
+[data-theme="dark"] .stat .value,
+[data-theme="dark"] .topbar-title {
+  color: #bcead0;
+}
+
+[data-theme="dark"] button.ghost,
+[data-theme="dark"] a.ghost,
+[data-theme="dark"] label.ghost,
+[data-theme="dark"] .field input,
+[data-theme="dark"] .field select,
+[data-theme="dark"] .field textarea,
+[data-theme="dark"] .form-control,
+[data-theme="dark"] .order-card,
+[data-theme="dark"] .modern-product-card {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+[data-theme="dark"] .modern-product-card.in-cart {
+  background: linear-gradient(180deg, #17231c 0%, #1b3627 100%);
+  border-color: #469b6c;
+}
+
+[data-theme="dark"] .produce-cat-pill,
+[data-theme="dark"] .info-eye-popover {
+  background: #1d2d24;
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+[data-theme="dark"] .info-eye-popover-header,
+[data-theme="dark"] .info-eye-popover-body {
+  color: var(--ink);
+}
+
+
 

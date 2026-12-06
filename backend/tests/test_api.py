@@ -885,7 +885,7 @@ def test_voice_transcribe_endpoint_and_fallback(client, seeded, monkeypatch):
     ok = client.post(
         "/api/voice/transcribe",
         headers=vendor_headers,
-        data={"audio": (io.BytesIO(b"fake-audio-bytes"), "voice.webm"), "lang": "ta"},
+        data={"audio": (io.BytesIO(b"\x1a\x45\xdf\xa3fake-audio-bytes"), "voice.webm"), "lang": "ta"},
         content_type="multipart/form-data",
     )
     assert ok.status_code == 200
@@ -1458,52 +1458,67 @@ def test_whatsapp_webhook_and_activate_url(client, seeded, monkeypatch):
     )
 
 
-def test_password_reset_otp_name_fallback_and_change_password(client, seeded, monkeypatch):
+def test_password_reset_requires_otp_prevents_enumeration_and_change_password(client, seeded, monkeypatch):
     import re
     import app as app_module
 
-    # 1. Unknown phone returns 404
+    # 1. Unknown phone returns uniform 200 (no account enumeration)
     missing = client.post("/api/auth/reset-password/request", json={"phone": "9999988888"})
-    assert missing.status_code == 404
+    assert missing.status_code == 200
+    assert missing.get_json()["otp_delivered"] is False
 
-    # 2. Request reset without external SMS/Push -> otp_delivered is False, account_name fallback allowed
+    # 2. Request reset without external SMS/Push -> otp_delivered is False, account_name fallback is BLOCKED
     req1 = client.post("/api/auth/reset-password/request", json={"phone": "9000000001"})
     assert req1.status_code == 200
     assert req1.get_json()["otp_delivered"] is False
 
-    bad_name = client.post(
-        "/api/auth/reset-password/confirm",
-        json={"phone": "9000000001", "account_name": "Wrong Name", "new_password": "newpass123"},
-    )
-    assert bad_name.status_code == 400
-
-    ok_name = client.post(
+    blocked_fallback = client.post(
         "/api/auth/reset-password/confirm",
         json={"phone": "9000000001", "account_name": "Test Buyer", "new_password": "newpass123"},
     )
-    assert ok_name.status_code == 200
+    assert blocked_fallback.status_code == 400
+    assert client.post("/api/auth/login", json={"phone": "9000000001", "password": "buyerpass"}).status_code == 200
 
-    assert client.post("/api/auth/login", json={"phone": "9000000001", "password": "buyerpass"}).status_code == 401
-    new_login = client.post("/api/auth/login", json={"phone": "9000000001", "password": "newpass123"})
-    assert new_login.status_code == 200
+    # 3. Unknown phone confirm returns generic 400 invalid_verification (no 404 enumeration)
+    unknown_confirm = client.post(
+        "/api/auth/reset-password/confirm",
+        json={"phone": "9999988888", "otp": "123456", "new_password": "newpass123"},
+    )
+    assert unknown_confirm.status_code == 400
+    assert unknown_confirm.get_json()["error"] == "invalid_verification"
 
-    # 3. Signed-in change password
-    buyer_headers = {"Authorization": f"Bearer {new_login.get_json()['token']}"}
+    # 4. Short passwords (< 8 chars) rejected uniformly on reset and change-password
+    short_reset = client.post(
+        "/api/auth/reset-password/confirm",
+        json={"phone": "9000000001", "otp": "123456", "new_password": "short"},
+    )
+    assert short_reset.status_code == 400
+    assert short_reset.get_json()["error"] == "password_too_short"
+
+    # 5. Signed-in change password (enforcing 8+ chars)
+    buyer_login = client.post("/api/auth/login", json={"phone": "9000000001", "password": "buyerpass"})
+    buyer_headers = {"Authorization": f"Bearer {buyer_login.get_json()['token']}"}
+    short_chg = client.post(
+        "/api/auth/change-password",
+        headers=buyer_headers,
+        json={"current_password": "buyerpass", "new_password": "1234"},
+    )
+    assert short_chg.status_code == 400
     bad_chg = client.post(
         "/api/auth/change-password",
         headers=buyer_headers,
-        json={"current_password": "wrong", "new_password": "finalpass"},
+        json={"current_password": "wrong", "new_password": "finalpass1"},
     )
     assert bad_chg.status_code == 400
     ok_chg = client.post(
         "/api/auth/change-password",
         headers=buyer_headers,
-        json={"current_password": "newpass123", "new_password": "finalpass"},
+        json={"current_password": "buyerpass", "new_password": "finalpass1"},
     )
     assert ok_chg.status_code == 200
-    assert client.post("/api/auth/login", json={"phone": "9000000001", "password": "finalpass"}).status_code == 200
+    assert client.post("/api/auth/login", json={"phone": "9000000001", "password": "finalpass1"}).status_code == 200
 
-    # 4. When external OTP channel delivers, strict 6-digit OTP is enforced
+    # 6. When external OTP channel delivers, strict 6-digit OTP succeeds and account_name fails
     captured_otps = []
     orig_notify = app_module._notify_user
 
@@ -1522,14 +1537,12 @@ def test_password_reset_otp_name_fallback_and_change_password(client, seeded, mo
     assert req2.get_json()["otp_delivered"] is True
     assert len(captured_otps) == 1
 
-    # Name alone is rejected when OTP was delivered
     name_only = client.post(
         "/api/auth/reset-password/confirm",
         json={"phone": "9000000001", "account_name": "Test Buyer", "new_password": "otpReset99"},
     )
     assert name_only.status_code == 400
 
-    # Valid OTP succeeds
     otp_ok = client.post(
         "/api/auth/reset-password/confirm",
         json={"phone": "9000000001", "otp": captured_otps[0], "new_password": "otpReset99"},

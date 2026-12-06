@@ -38,6 +38,7 @@ if (typeof window !== "undefined") {
 }
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { LanguageProvider } from "./context/LanguageContext.jsx";
+import { PreferencesProvider } from "./context/PreferencesContext.jsx";
 import App from "./App.jsx";
 import VendorApp from "./pages/VendorApp.jsx";
 import VendorPage from "./pages/VendorPage.jsx";
@@ -54,8 +55,9 @@ import "./index.css";
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <LanguageProvider>
-      <AuthProvider>
-        <BrowserRouter
+      <PreferencesProvider>
+        <AuthProvider>
+          <BrowserRouter
           future={{
             v7_startTransition: true,
             v7_relativeSplatPath: true,
@@ -90,7 +92,8 @@ ReactDOM.createRoot(document.getElementById("root")).render(
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
-      </AuthProvider>
+        </AuthProvider>
+      </PreferencesProvider>
     </LanguageProvider>
   </React.StrictMode>
 );

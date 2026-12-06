@@ -333,6 +333,14 @@ test("mandatory field validation messages exist across English, Tamil, and Hindi
     "cart.phoneRequired",
     "settings.businessNameRequired",
     "settings.openingHoursInvalid",
+    "auth.resetOtpUnavailable",
+    "overview.weeklyTrendHeading",
+    "overview.exportCsv",
+    "ui.darkMode",
+    "ui.lowDataMode",
+    "credits.heading",
+    "orders.reorder",
+    "voice.quickEntryShort",
   ];
   for (const key of keys) {
     const en = translate("en", key);
@@ -342,4 +350,5 @@ test("mandatory field validation messages exist across English, Tamil, and Hindi
     assert.ok(ta && ta !== key && ta !== en, `Missing Tamil translation for ${key}`);
     assert.ok(hi && hi !== key && hi !== en, `Missing Hindi translation for ${key}`);
   }
+  assert.match(translate("en", "auth.passwordTooShort"), /8/);
 });

@@ -47,7 +47,7 @@ export default function AuthPage({ onLogin }) {
         setError(t("auth.phoneInvalid"));
         return;
       }
-      if ((form.password || "").length < 4) {
+      if ((form.password || "").length < 8) {
         setError(t("auth.passwordTooShort"));
         return;
       }
@@ -106,11 +106,14 @@ export default function AuthPage({ onLogin }) {
           step: "confirm",
           otpDelivered: Boolean(res?.otp_delivered),
           otp: "",
-          accountName: "",
           newPassword: "",
           confirmPassword: "",
         }));
-        setNotice(res?.otp_delivered ? t("auth.resetOtpHint") : t("auth.resetNameHint"));
+        if (res?.otp_delivered) {
+          setNotice(t("auth.resetOtpHint"));
+        } else {
+          setNotice(res?.message || t("auth.resetOtpUnavailable"));
+        }
       } catch (err) {
         if (err?.code === "choose_role") {
           setRoleChoices(["vendor", "customer"]);
@@ -123,7 +126,7 @@ export default function AuthPage({ onLogin }) {
       return;
     }
 
-    if (resetForm.newPassword.length < 4) {
+    if (resetForm.newPassword.length < 8) {
       setError(t("auth.passwordTooShort"));
       return;
     }
@@ -138,8 +141,7 @@ export default function AuthPage({ onLogin }) {
         phone: resetForm.phone.trim(),
         ...(resetForm.role ? { role: resetForm.role } : {}),
         new_password: resetForm.newPassword,
-        ...(resetForm.otp.trim() ? { otp: resetForm.otp.trim() } : {}),
-        ...(resetForm.accountName.trim() ? { account_name: resetForm.accountName.trim() } : {}),
+        otp: resetForm.otp.trim(),
       });
       setForm((prev) => ({ ...prev, phone: resetForm.phone.trim(), password: "" }));
       setResetForm({
@@ -308,48 +310,20 @@ export default function AuthPage({ onLogin }) {
 
             {resetForm.step === "confirm" && (
               <>
-                {resetForm.otpDelivered ? (
-                  <div className="field-row">
-                    <div className="field">
-                      <label htmlFor="reset-otp">{t("auth.resetOtpLabel")}</label>
-                      <input
-                        id="reset-otp"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        value={resetForm.otp}
-                        onChange={(event) => setResetForm({ ...resetForm, otp: event.target.value })}
-                        placeholder="123456"
-                        required
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="field-row">
-                    <div className="field">
-                      <label htmlFor="reset-account-name">{t("auth.resetNameLabel")}</label>
-                      <input
-                        id="reset-account-name"
-                        type="text"
-                        autoComplete="name"
-                        value={resetForm.accountName}
-                        onChange={(event) => setResetForm({ ...resetForm, accountName: event.target.value })}
-                        placeholder={t("auth.yourNamePlaceholder")}
-                        required
-                      />
-                    </div>
-                  </div>
-                )}
-
                 <div className="field-row">
                   <div className="field">
-                    <label htmlFor="reset-new-password">{t("auth.newPassword")}</label>
-                    <PasswordInput
-                      id="reset-new-password"
-                      autoComplete="new-password"
-                      value={resetForm.newPassword}
-                      onChange={(event) => setResetForm({ ...resetForm, newPassword: event.target.value })}
-                      minLength={4}
+                    <label htmlFor="reset-otp">
+                      {t("auth.resetOtpLabel")}
+                      <span className="req-star" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id="reset-otp"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      value={resetForm.otp}
+                      onChange={(event) => setResetForm({ ...resetForm, otp: event.target.value })}
+                      placeholder="123456"
                       required
                     />
                   </div>
@@ -357,13 +331,33 @@ export default function AuthPage({ onLogin }) {
 
                 <div className="field-row">
                   <div className="field">
-                    <label htmlFor="reset-confirm-password">{t("auth.confirmPassword")}</label>
+                    <label htmlFor="reset-new-password">
+                      {t("auth.newPassword")}
+                      <span className="req-star" aria-hidden="true">*</span>
+                    </label>
+                    <PasswordInput
+                      id="reset-new-password"
+                      autoComplete="new-password"
+                      value={resetForm.newPassword}
+                      onChange={(event) => setResetForm({ ...resetForm, newPassword: event.target.value })}
+                      minLength={8}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="field-row">
+                  <div className="field">
+                    <label htmlFor="reset-confirm-password">
+                      {t("auth.confirmPassword")}
+                      <span className="req-star" aria-hidden="true">*</span>
+                    </label>
                     <PasswordInput
                       id="reset-confirm-password"
                       autoComplete="new-password"
                       value={resetForm.confirmPassword}
                       onChange={(event) => setResetForm({ ...resetForm, confirmPassword: event.target.value })}
-                      minLength={4}
+                      minLength={8}
                       required
                     />
                   </div>
@@ -442,6 +436,7 @@ export default function AuthPage({ onLogin }) {
                   autoComplete={isRegistering ? "new-password" : "current-password"}
                   value={form.password}
                   onChange={(event) => setForm({ ...form, password: event.target.value })}
+                  minLength={isRegistering ? 8 : undefined}
                   required
                 />
               </div>

@@ -9,6 +9,7 @@ import VendorProducts from "./VendorProducts.jsx";
 import VendorGalleryPage from "./VendorGalleryPage.jsx";
 import VendorSettings from "./VendorSettings.jsx";
 import SupportFeedbackPanel from "../components/SupportFeedbackPanel.jsx";
+import VendorVoiceFab from "../components/VendorVoiceFab.jsx";
 
 export default function VendorDashboard({
   vendorId,
@@ -143,6 +144,7 @@ export default function VendorDashboard({
       {activeTab === "support" && (
         <SupportFeedbackPanel pageContext="vendor-dashboard" />
       )}
+      <VendorVoiceFab vendorId={vendorId} onStockUpdated={loadAll} />
     </DashboardLayout>
   );
 }

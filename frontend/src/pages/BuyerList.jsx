@@ -174,6 +174,43 @@ export default function BuyerList({ buyerId, buyerName }) {
     navigate("/customer/bill");
   }
 
+  function handleReorder(order) {
+    setError(null);
+    setNotice(null);
+    const items = Array.isArray(order?.items) ? order.items : [];
+    const byPid = new Map(products.map((p) => [Number(p.product_id), p]));
+    let added = 0;
+    const nextUpdates = {};
+    for (const item of items) {
+      const pid = Number(item.product_id);
+      const catalogItem = byPid.get(pid);
+      if (!catalogItem || catalogItem.available === false) continue;
+      let qty = Number(item.quantity || 0);
+      if (!Number.isFinite(qty) || qty <= 0) continue;
+      if (catalogItem.stock > 0) {
+        qty = Math.min(qty, Number(catalogItem.stock));
+      }
+      nextUpdates[pid] = Math.round(qty * 100) / 100;
+      added += 1;
+    }
+    if (added === 0) {
+      setError(
+        t("orders.reorderEmptyNotice", {
+          id: order.vendor_order_number ?? order.id,
+        })
+      );
+      return;
+    }
+    setQuantities((prev) => ({ ...prev, ...nextUpdates }));
+    setNotice(
+      t("orders.reorderedNotice", {
+        count: added,
+        id: order.vendor_order_number ?? order.id,
+      })
+    );
+    navigate("/customer/cart");
+  }
+
   function handleVoiceInput() {
     if (listening && tomorrowRecorderRef.current) {
       tomorrowRecorderRef.current.stop();
@@ -805,6 +842,15 @@ export default function BuyerList({ buyerId, buyerName }) {
                           >
                             🧾 {t("bill.viewBill")}
                           </button>
+                          {(order.items || []).length > 0 && (
+                            <button
+                              type="button"
+                              className="ghost chat-speak-btn"
+                              onClick={() => handleReorder(order)}
+                            >
+                              🔁 {t("orders.reorder")}
+                            </button>
+                          )}
                           {order.tracking_code && (
                             <Link
                               className="ghost chat-speak-btn"

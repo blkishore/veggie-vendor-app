@@ -16,10 +16,12 @@ from werkzeug.security import generate_password_hash
 
 from app import app as flask_app
 from models import db, User, Vendor, Buyer, Product, DailyStock
+from security import reset_auth_rate_limits
 
 
 @pytest.fixture
 def app(tmp_path):
+    reset_auth_rate_limits()
     flask_app.config.update(
         {
             "TESTING": True,

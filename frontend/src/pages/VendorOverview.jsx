@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, formatINR } from "../api.js";
 import InfoHint from "../components/InfoHint.jsx";
+import ProfitTrendCard from "../components/ProfitTrendCard.jsx";
 import VendorCatalogChatCard from "../components/VendorCatalogChatCard.jsx";
 import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 import {
@@ -532,6 +533,8 @@ export default function VendorOverview({
           <p className="empty-state">{t("overview.emptySummary")}</p>
         )}
       </section>
+
+      <ProfitTrendCard vendorId={vendorId} summary={summary} today={today} />
 
       <section className="card task-surface" aria-labelledby="stock-entry-heading">
         <div className="task-surface-head">

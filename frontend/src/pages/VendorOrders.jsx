@@ -4,6 +4,7 @@ import { api, formatINR, todayISO } from "../api.js";
 import OrderPointMap from "../components/OrderPointMap.jsx";
 import OrderQuickMessage from "../components/OrderQuickMessage.jsx";
 import InfoHint from "../components/InfoHint.jsx";
+import VendorCreditsCard from "../components/VendorCreditsCard.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { formatQuantityUnit, getLocalizedName, useLanguage } from "../context/LanguageContext.jsx";
 
@@ -528,6 +529,14 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
           </div>
         )}
       </section>
+
+      <VendorCreditsCard
+        vendorId={vendorId}
+        onSettled={async () => {
+          await load();
+          if (onOrderChange) await onOrderChange();
+        }}
+      />
     </div>
   );
 }

@@ -300,3 +300,78 @@ def test_negative_and_boundary_inputs_across_endpoints(client, seeded, monkeypat
         headers=vendor_hdr,
         json={"target": "invalid", "items": [{"name": "Tomato", "price": 30}]},
     ).status_code == 400
+
+
+@pytest.mark.security
+def test_login_lockout_and_magic_byte_validation_and_vendor_credits_and_weekly(client, seeded, monkeypatch):
+    import app as app_module
+
+    vid = seeded["vendor_id"]
+    vendor_hdr = _login(client, "9000000000", "vendorpass")
+
+    # 1. Spoofed image upload (text content with .jpg filename) rejected via magic-byte inspection
+    spoof_img = client.post(
+        f"/api/vendors/{vid}/photos",
+        headers=vendor_hdr,
+        data={"file": (io.BytesIO(b"<html>not an image</html>"), "evil.jpg")},
+        content_type="multipart/form-data",
+    )
+    assert spoof_img.status_code == 400
+    assert spoof_img.get_json()["error"] == "unsupported_image_type"
+
+    # Spoofed audio upload rejected via magic-byte inspection
+    monkeypatch.setattr(app_module, "is_groq_whisper_enabled", lambda: True)
+    spoof_audio = client.post(
+        "/api/voice/transcribe",
+        headers=vendor_hdr,
+        data={"audio": (io.BytesIO(b"<script>alert(1)</script>"), "clip.webm")},
+        content_type="multipart/form-data",
+    )
+    assert spoof_audio.status_code == 400
+    assert spoof_audio.get_json()["error"] == "unsupported_audio_type"
+
+    # 2. Weekly summary returns 7-day trend + best items
+    weekly = client.get(f"/api/vendors/{vid}/weekly-summary", headers=vendor_hdr)
+    assert weekly.status_code == 200
+    weekly_data = weekly.get_json()
+    assert len(weekly_data["days"]) == 7
+    assert weekly_data["total_revenue"] > 0
+
+    # 3. Credit ledger ("udhaar") CRUD + isolation + transaction logging on pay
+    bad_cred = client.post(f"/api/vendors/{vid}/credits", headers=vendor_hdr, json={"customer_name": "A", "amount": 0})
+    assert bad_cred.status_code == 400
+    created = client.post(
+        f"/api/vendors/{vid}/credits",
+        headers=vendor_hdr,
+        json={"customer_name": "Ravi Kumar", "customer_phone": "9888877777", "amount": 250.0, "note": "Onions 5kg"},
+    )
+    assert created.status_code == 201
+    cid = created.get_json()["id"]
+
+    listed = client.get(f"/api/vendors/{vid}/credits", headers=vendor_hdr)
+    assert listed.status_code == 200
+    assert listed.get_json()["unpaid_total"] == 250.0
+
+    # Other vendor cannot access or settle another vendor's credit ledger
+    _other_vid, other_hdr = _register_vendor(client, "Other Vendor", "9777766666")
+    assert client.get(f"/api/vendors/{vid}/credits", headers=other_hdr).status_code == 403
+    assert client.post(f"/api/vendors/{vid}/credits/{cid}/pay", headers=other_hdr, json={"mode": "cash"}).status_code == 403
+
+    settled = client.post(
+        f"/api/vendors/{vid}/credits/{cid}/pay",
+        headers=vendor_hdr,
+        json={"mode": "upi"},
+    )
+    assert settled.status_code == 200
+    assert settled.get_json()["status"] == "paid"
+    assert client.get(f"/api/vendors/{vid}/credits", headers=vendor_hdr).get_json()["unpaid_total"] == 0.0
+
+    # 4. Failed login attempts lock out attacker cleanly after 5 wrong tries
+    for _ in range(4):
+        fail_res = client.post("/api/auth/login", json={"phone": "9000000000", "password": "wrong-password"})
+        assert fail_res.status_code == 401
+    locked_res = client.post("/api/auth/login", json={"phone": "9000000000", "password": "wrong-password"})
+    assert locked_res.status_code == 429
+    assert locked_res.get_json()["error"] == "too_many_attempts"
+    # Even correct password is blocked while lockout active
+    assert client.post("/api/auth/login", json={"phone": "9000000000", "password": "vendorpass"}).status_code == 429

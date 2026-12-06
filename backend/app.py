@@ -22,8 +22,18 @@ import jwt
 
 from models import (
     db, User, Vendor, Buyer, Product, DailyStock, DemandRequest,
-    Transaction, Order, OrderItem, OrderEvent, VendorProduct, VendorPhoto, KnowledgeChunk,
+    Transaction, CreditEntry, Order, OrderItem, OrderEvent, VendorProduct, VendorPhoto, KnowledgeChunk,
     DeviceToken, NotificationMessage, PasswordResetCode, SupportFeedback,
+)
+from security import (
+    check_rate_limit,
+    clear_login_failures,
+    detect_audio_magic_mime,
+    detect_image_magic_mime,
+    get_client_ip,
+    is_login_locked,
+    record_login_failure,
+    validate_password_strength,
 )
 from anomaly_detector import backtest_forecaster, detect_vendor_anomalies
 from chat_parser import parse_customer_order_message, parse_vendor_catalog_message
@@ -104,6 +114,7 @@ app.config["UPLOAD_FOLDER"] = os.environ.get(
 )
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
 app.config["JWT_SECRET_KEY"] = os.environ.get("JWT_SECRET_KEY")
 
 if not app.config["JWT_SECRET_KEY"]:
@@ -630,6 +641,14 @@ def require_role(role):
     return decorator
 
 
+@app.errorhandler(413)
+def handle_payload_too_large(_err):
+    return jsonify({
+        "error": "file_too_large",
+        "message": "Uploaded payload exceeds the maximum allowed size.",
+    }), 413
+
+
 def make_token(user: User) -> str:
     payload = {
         "sub": str(user.id),
@@ -637,6 +656,17 @@ def make_token(user: User) -> str:
         "exp": datetime.now(timezone.utc) + timedelta(hours=24),
     }
     return jwt.encode(payload, app.config["JWT_SECRET_KEY"], algorithm="HS256")
+
+
+def _rate_limited_response(retry_after: int, message: str | None = None):
+    resp = jsonify({
+        "error": "too_many_attempts",
+        "message": message or f"Too many attempts. Try again in {retry_after}s.",
+        "retry_after_seconds": retry_after,
+    })
+    resp.status_code = 429
+    resp.headers["Retry-After"] = str(max(1, retry_after))
+    return resp
 
 
 @app.post("/api/auth/register")
@@ -651,6 +681,11 @@ def register_user():
       400:
         description: Validation error
     """
+    client_ip = get_client_ip(request)
+    ip_ok, ip_retry = check_rate_limit("register_ip", client_ip, limit=10, window_seconds=60)
+    if not ip_ok:
+        return _rate_limited_response(ip_retry)
+
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
@@ -665,8 +700,12 @@ def register_user():
     role = data.get("role")
     if not name or not phone or not password:
         return jsonify({"error": "name, phone, password and role are required"}), 400
-    if len(password) < 8:
-        return jsonify({"error": "password must be at least 8 characters"}), 400
+    phone_ok, phone_retry = check_rate_limit("register_phone", phone, limit=5, window_seconds=60)
+    if not phone_ok:
+        return _rate_limited_response(phone_retry)
+    pwd_error = validate_password_strength(password)
+    if pwd_error:
+        return jsonify({"error": "password_too_short", "message": pwd_error}), 400
 
     if role not in {"vendor", "customer"}:
         return jsonify({"error": "role must be vendor or customer"}), 400
@@ -799,6 +838,11 @@ def login_user():
       401:
         description: Invalid credentials
     """
+    client_ip = get_client_ip(request)
+    ip_ok, ip_retry = check_rate_limit("login_ip", client_ip, limit=25, window_seconds=60)
+    if not ip_ok:
+        return _rate_limited_response(ip_retry)
+
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
@@ -811,6 +855,13 @@ def login_user():
     if not phone or not password:
         return jsonify({"error": "phone and password are required"}), 400
 
+    locked, lock_retry = is_login_locked(client_ip, phone)
+    if locked:
+        return _rate_limited_response(
+            lock_retry,
+            f"Too many failed sign-in attempts. Wait {lock_retry}s and try again.",
+        )
+
     if mongo_store.is_enabled():
         if role:
             u_doc = mongo_store.get_user_by_phone(phone, role=role)
@@ -819,13 +870,21 @@ def login_user():
             candidates = mongo_store.get_users_by_phone(phone)
         matched_docs = [doc for doc in candidates if check_password_hash(doc["password_hash"], password)]
         if not matched_docs:
+            now_locked, retry_sec = record_login_failure(client_ip, phone)
+            if now_locked:
+                return _rate_limited_response(
+                    retry_sec,
+                    f"Too many failed sign-in attempts. Wait {retry_sec}s and try again.",
+                )
             return jsonify({"error": "invalid_credentials"}), 401
         if len(matched_docs) > 1:
+            clear_login_failures(client_ip, phone)
             return jsonify({
                 "error": "choose_role",
                 "roles": [doc["role"] for doc in matched_docs],
                 "message": "This phone has both Vendor and Customer accounts. Choose which account to sign in to.",
             }), 409
+        clear_login_failures(client_ip, phone)
         user_doc = matched_docs[0]
         profile_doc = (
             mongo_store.get_vendor_by_user_id(user_doc["id"])
@@ -853,13 +912,21 @@ def login_user():
     candidates = query.all()
     matched = [u for u in candidates if check_password_hash(u.password_hash, password)]
     if not matched:
+        now_locked, retry_sec = record_login_failure(client_ip, phone)
+        if now_locked:
+            return _rate_limited_response(
+                retry_sec,
+                f"Too many failed sign-in attempts. Wait {retry_sec}s and try again.",
+            )
         return jsonify({"error": "invalid_credentials"}), 401
     if len(matched) > 1:
+        clear_login_failures(client_ip, phone)
         return jsonify({
             "error": "choose_role",
             "roles": [u.role for u in matched],
             "message": "This phone has both Vendor and Customer accounts. Choose which account to sign in to.",
         }), 409
+    clear_login_failures(client_ip, phone)
     user = matched[0]
 
     token = make_token(user)
@@ -921,6 +988,11 @@ def _set_user_password(user: User, new_password: str) -> None:
 @app.post("/api/auth/reset-password/request")
 def request_password_reset():
     """Start password reset by generating a 6-digit OTP and dispatching via Push/WhatsApp/SMS."""
+    client_ip = get_client_ip(request)
+    ip_ok, ip_retry = check_rate_limit("reset_req_ip", client_ip, limit=15, window_seconds=60)
+    if not ip_ok:
+        return _rate_limited_response(ip_retry)
+
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
@@ -929,9 +1001,23 @@ def request_password_reset():
     if not phone:
         return jsonify({"error": "phone is required"}), 400
 
+    phone_ok, phone_retry = check_rate_limit("reset_req_phone", phone, limit=5, window_seconds=60)
+    if not phone_ok:
+        return _rate_limited_response(phone_retry)
+
+    generic_msg = (
+        "If an account exists for that phone number with an enabled OTP channel, "
+        "a 6-digit verification code has been sent."
+    )
     accounts = _find_accounts_for_phone(phone, role=role)
     if not accounts:
-        return jsonify({"error": "account_not_found", "message": "No account found with that phone number."}), 404
+        return jsonify({
+            "sent": True,
+            "otp_delivered": False,
+            "channels": [],
+            "expires_in_minutes": 10,
+            "message": generic_msg,
+        })
     if len(accounts) > 1:
         return jsonify({
             "error": "choose_role",
@@ -962,7 +1048,8 @@ def request_password_reset():
         phone=user.phone,
     )
     channels = (notify_res or {}).get("channels") or ["in_app"]
-    delivered_off_app = any(ch in {"fcm_push", "whatsapp_cloud", "twilio_sms"} for ch in channels)
+    delivered_channels = [ch for ch in channels if ch in {"fcm_push", "whatsapp_cloud", "twilio_sms"}]
+    delivered_off_app = bool(delivered_channels)
     if delivered_off_app:
         reset_row.otp_delivered = True
         db.session.commit()
@@ -970,14 +1057,20 @@ def request_password_reset():
     return jsonify({
         "sent": True,
         "otp_delivered": delivered_off_app,
-        "channels": channels,
+        "channels": delivered_channels,
         "expires_in_minutes": 10,
+        "message": generic_msg,
     })
 
 
 @app.post("/api/auth/reset-password/confirm")
 def confirm_password_reset():
-    """Verify OTP (or registered account name when no off-app OTP channel delivered) and set new password."""
+    """Strictly verify an off-app 6-digit OTP and update the user's password."""
+    client_ip = get_client_ip(request)
+    ip_ok, ip_retry = check_rate_limit("reset_conf_ip", client_ip, limit=15, window_seconds=60)
+    if not ip_ok:
+        return _rate_limited_response(ip_retry)
+
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body is required"}), 400
@@ -985,16 +1078,25 @@ def confirm_password_reset():
     role = str(data.get("role") or "").strip().lower() or None
     new_password = str(data.get("new_password") or "")
     otp = str(data.get("otp") or "").strip()
-    account_name = str(data.get("account_name") or "").strip().lower()
 
     if not phone or not new_password:
         return jsonify({"error": "phone and new_password are required"}), 400
-    if len(new_password) < 4:
-        return jsonify({"error": "password_too_short", "message": "Password must be at least 4 characters."}), 400
+    phone_ok, phone_retry = check_rate_limit("reset_conf_phone", phone, limit=5, window_seconds=60)
+    if not phone_ok:
+        return _rate_limited_response(phone_retry)
+
+    pwd_error = validate_password_strength(new_password)
+    if pwd_error:
+        return jsonify({"error": "password_too_short", "message": pwd_error}), 400
+
+    uniform_invalid = jsonify({
+        "error": "invalid_verification",
+        "message": "Invalid or expired 6-digit OTP verification code.",
+    }), 400
 
     accounts = _find_accounts_for_phone(phone, role=role)
     if not accounts:
-        return jsonify({"error": "account_not_found", "message": "No account found with that phone number."}), 404
+        return uniform_invalid
     if len(accounts) > 1:
         return jsonify({
             "error": "choose_role",
@@ -1009,7 +1111,7 @@ def confirm_password_reset():
         .first()
     )
     if reset_row is None:
-        return jsonify({"error": "reset_request_required", "message": "Request a password reset first."}), 400
+        return uniform_invalid
 
     expires_at = reset_row.expires_at
     if expires_at.tzinfo is None:
@@ -1024,22 +1126,17 @@ def confirm_password_reset():
         db.session.commit()
         return jsonify({"error": "too_many_attempts", "message": "Too many failed attempts. Request a new reset code."}), 400
 
-    otp_valid = bool(otp and check_password_hash(reset_row.code_hash, otp))
-    known_names = {(user.name or "").strip().lower()}
-    if user.vendor_profile and user.vendor_profile.name:
-        known_names.add(user.vendor_profile.name.strip().lower())
-    known_names.discard("")
-    name_valid = bool(not reset_row.otp_delivered and account_name and account_name in known_names)
+    if not reset_row.otp_delivered:
+        return jsonify({
+            "error": "otp_channel_unavailable",
+            "message": "Password reset requires a verified OTP delivered via SMS, WhatsApp, or Push notification.",
+        }), 400
 
-    if not (otp_valid or name_valid):
+    otp_valid = bool(otp and check_password_hash(reset_row.code_hash, otp))
+    if not otp_valid:
         reset_row.attempts += 1
         db.session.commit()
-        msg = (
-            "Enter the valid 6-digit OTP sent to your device."
-            if reset_row.otp_delivered
-            else "Account name or 6-digit OTP did not match."
-        )
-        return jsonify({"error": "invalid_verification", "message": msg}), 400
+        return uniform_invalid
 
     reset_row.used = True
     _set_user_password(user, new_password)
@@ -1065,8 +1162,9 @@ def change_password():
     new_password = str(data.get("new_password") or "")
     if not current_password or not new_password:
         return jsonify({"error": "current_password and new_password are required"}), 400
-    if len(new_password) < 4:
-        return jsonify({"error": "password_too_short", "message": "Password must be at least 4 characters."}), 400
+    pwd_error = validate_password_strength(new_password)
+    if pwd_error:
+        return jsonify({"error": "password_too_short", "message": pwd_error}), 400
 
     user = g.current_user
     if not check_password_hash(user.password_hash, current_password):
@@ -1814,6 +1912,98 @@ def profit_loss_summary(vendor_id):
     )
 
 
+@app.get("/api/vendors/<int:vendor_id>/weekly-summary")
+@require_auth
+@require_role("vendor")
+def weekly_profit_summary(vendor_id):
+    """7-day revenue/cost/profit trend and best/worst performing produce items."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    end_date = vendor_local_date(g.current_user.vendor_profile)
+    start_date = end_date - timedelta(days=6)
+    entries = (
+        DailyStock.query.filter(
+            DailyStock.vendor_id == vendor_id,
+            DailyStock.stock_date >= start_date,
+            DailyStock.stock_date <= end_date,
+        )
+        .order_by(DailyStock.stock_date.asc(), DailyStock.id.asc())
+        .all()
+    )
+
+    by_day = {
+        (start_date + timedelta(days=offset)).isoformat(): {
+            "date": (start_date + timedelta(days=offset)).isoformat(),
+            "cost": 0.0,
+            "revenue": 0.0,
+            "profit": 0.0,
+        }
+        for offset in range(7)
+    }
+    by_product: dict[int, dict] = {}
+    for entry in entries:
+        iso = entry.stock_date.isoformat()
+        cost = float(entry.cost_total or 0)
+        rev = float(entry.revenue_total or 0)
+        prof = rev - cost
+        if iso in by_day:
+            by_day[iso]["cost"] += cost
+            by_day[iso]["revenue"] += rev
+            by_day[iso]["profit"] += prof
+
+        prod = entry.product
+        pid = entry.product_id
+        bucket = by_product.setdefault(
+            pid,
+            {
+                "product_id": pid,
+                "product_name": prod.name if prod else f"Product #{pid}",
+                "product_name_ta": prod.name_ta if prod else None,
+                "product_name_hi": prod.name_hi if prod else None,
+                "unit": prod.unit if prod else "kg",
+                "revenue": 0.0,
+                "cost": 0.0,
+                "profit": 0.0,
+                "sold_qty": 0.0,
+            },
+        )
+        bucket["revenue"] += rev
+        bucket["cost"] += cost
+        bucket["profit"] += prof
+        bucket["sold_qty"] += float(entry.sold_qty or 0)
+
+    days = [
+        {
+            "date": row["date"],
+            "cost": round(row["cost"], 2),
+            "revenue": round(row["revenue"], 2),
+            "profit": round(row["profit"], 2),
+        }
+        for row in by_day.values()
+    ]
+    items = [
+        {
+            **row,
+            "revenue": round(row["revenue"], 2),
+            "cost": round(row["cost"], 2),
+            "profit": round(row["profit"], 2),
+            "sold_qty": round(row["sold_qty"], 2),
+        }
+        for row in by_product.values()
+    ]
+    sorted_items = sorted(items, key=lambda r: r["profit"], reverse=True)
+    return jsonify({
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "total_revenue": round(sum(d["revenue"] for d in days), 2),
+        "total_cost": round(sum(d["cost"] for d in days), 2),
+        "total_profit": round(sum(d["profit"] for d in days), 2),
+        "days": days,
+        "best_items": sorted_items[:3],
+        "worst_items": list(reversed(sorted_items[-3:])) if len(sorted_items) > 1 else [],
+    })
+
+
 # ---------- Buyer demand requests ("Tomorrow's list") ----------
 
 @app.post("/api/demand")
@@ -1993,12 +2183,15 @@ def _save_uploaded_image_file(uploaded, prefix: str):
         return None, (jsonify({"error": "empty_file"}), 400)
     if len(content) > MAX_UPLOAD_BYTES:
         return None, (jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400)
+    detected_mime = detect_image_magic_mime(content, allow_extra_formats=False)
+    if not detected_mime:
+        return None, (jsonify({"error": "unsupported_image_type", "message": "Invalid or corrupted JPG, PNG, or WEBP image file"}), 400)
     stored_name = f"{prefix}_{uuid4().hex[:12]}{ext}"
     saved = save_photo_bytes(
         content,
         stored_name,
         app.config["UPLOAD_FOLDER"],
-        content_type=uploaded.mimetype or "image/jpeg",
+        content_type=detected_mime,
     )
     return saved, None
 
@@ -2121,13 +2314,16 @@ def transcribe_voice():
         return jsonify({"error": "empty_file"}), 400
     if len(audio_bytes) > 10 * 1024 * 1024:
         return jsonify({"error": "file_too_large", "message": "Audio must be 10 MB or smaller"}), 400
+    detected_audio_mime = detect_audio_magic_mime(audio_bytes)
+    if not detected_audio_mime:
+        return jsonify({"error": "unsupported_audio_type", "message": "Invalid audio recording format"}), 400
 
     lang = (request.form.get("lang") or "").strip().lower() or None
     try:
         result = transcribe_audio_bytes(
             audio_bytes,
             filename=secure_filename(uploaded.filename) or "voice.webm",
-            content_type=uploaded.mimetype or "audio/webm",
+            content_type=detected_audio_mime,
             lang=lang,
         )
     except Exception as exc:
@@ -2368,9 +2564,10 @@ def vendor_vision_scan(vendor_id):
             return jsonify({"error": "empty_file"}), 400
         if len(image_bytes) > MAX_UPLOAD_BYTES:
             return jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400
-        mime_type = raw_mime if raw_mime.startswith("image/") else (
-            "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
-        )
+        detected_mime = detect_image_magic_mime(image_bytes, allow_extra_formats=True)
+        if not detected_mime:
+            return jsonify({"error": "unsupported_image_type", "message": "Invalid or corrupted image file"}), 400
+        mime_type = detected_mime
         if save_photo:
             save_ext = ext if ext in ALLOWED_IMAGE_EXTENSIONS else ".jpg"
             stored_name = f"vision_{vendor_id}_{uuid4().hex[:12]}{save_ext}"
@@ -2386,7 +2583,6 @@ def vendor_vision_scan(vendor_id):
         if not isinstance(data, dict) or not data.get("image_base64"):
             return jsonify({"error": "file or image_base64 is required"}), 400
         mode = str(data.get("mode") or "auto").strip().lower()
-        mime_type = str(data.get("mime_type") or "image/jpeg").strip()
         try:
             b64_payload = str(data["image_base64"]).split(",")[-1]
             image_bytes = base64.b64decode(b64_payload, validate=True)
@@ -2394,6 +2590,10 @@ def vendor_vision_scan(vendor_id):
             return jsonify({"error": "invalid_base64"}), 400
         if len(image_bytes) > MAX_UPLOAD_BYTES:
             return jsonify({"error": "file_too_large", "message": "Image must be 5 MB or smaller"}), 400
+        detected_mime = detect_image_magic_mime(image_bytes, allow_extra_formats=True)
+        if not detected_mime:
+            return jsonify({"error": "unsupported_image_type", "message": "Invalid or corrupted image payload"}), 400
+        mime_type = detected_mime
 
     all_products = [p.to_dict() for p in Product.query.all()]
     vendor_catalog = [vp.to_dict() for vp in VendorProduct.query.filter_by(vendor_id=vendor_id).all()]
@@ -4405,6 +4605,84 @@ def list_my_support_feedback():
         "items": [r.to_dict() for r in rows],
         **_support_contact_links(),
     })
+
+
+@app.get("/api/vendors/<int:vendor_id>/credits")
+@require_auth
+@require_role("vendor")
+def list_vendor_credits(vendor_id):
+    """List a vendor's customer credit ledger ('udhaar') entries."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    rows = (
+        CreditEntry.query.filter_by(vendor_id=vendor_id)
+        .order_by(CreditEntry.status.asc(), CreditEntry.created_at.desc(), CreditEntry.id.desc())
+        .all()
+    )
+    unpaid_total = round(sum(float(r.amount or 0) for r in rows if r.status == "unpaid"), 2)
+    return jsonify({
+        "unpaid_total": unpaid_total,
+        "entries": [r.to_dict() for r in rows],
+    })
+
+
+@app.post("/api/vendors/<int:vendor_id>/credits")
+@require_auth
+@require_role("vendor")
+def create_vendor_credit(vendor_id):
+    """Add an unpaid credit ledger ('udhaar') entry for a customer."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    customer_name = str(data.get("customer_name") or "").strip()
+    if len(customer_name) < 2:
+        return jsonify({"error": "customer_name is required"}), 400
+    try:
+        amount = parse_non_negative_number(data.get("amount"), "amount")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if amount <= 0:
+        return jsonify({"error": "amount must be greater than 0"}), 400
+    customer_phone = str(data.get("customer_phone") or "").strip()[:30] or None
+    note = str(data.get("note") or "").strip()[:240] or None
+    entry = CreditEntry(
+        vendor_id=vendor_id,
+        customer_name=customer_name[:120],
+        customer_phone=customer_phone,
+        amount=amount,
+        note=note,
+        status="unpaid",
+    )
+    db.session.add(entry)
+    db.session.commit()
+    return jsonify(entry.to_dict()), 201
+
+
+@app.post("/api/vendors/<int:vendor_id>/credits/<int:credit_id>/pay")
+@require_auth
+@require_role("vendor")
+def mark_vendor_credit_paid(vendor_id, credit_id):
+    """Settle an unpaid credit entry and record the collected payment transaction."""
+    if g.current_user.vendor_profile is None or g.current_user.vendor_profile.id != vendor_id:
+        return jsonify({"error": "forbidden", "message": "vendor access only for your own profile"}), 403
+    entry = CreditEntry.query.filter_by(id=credit_id, vendor_id=vendor_id).first()
+    if not entry:
+        return jsonify({"error": "credit_entry_not_found"}), 404
+    if entry.status == "paid":
+        return jsonify(entry.to_dict())
+
+    data = request.get_json(silent=True) or {}
+    mode = str((data.get("mode") if isinstance(data, dict) else None) or "cash").strip().lower()
+    if mode not in {"cash", "upi"}:
+        mode = "cash"
+    entry.status = "paid"
+    entry.paid_mode = mode
+    entry.paid_at = datetime.now(timezone.utc)
+    db.session.add(Transaction(vendor_id=vendor_id, amount=entry.amount, mode=mode))
+    db.session.commit()
+    return jsonify(entry.to_dict())
 
 
 @app.get("/api/app-version")

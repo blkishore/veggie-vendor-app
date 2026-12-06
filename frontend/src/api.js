@@ -324,6 +324,18 @@ export const api = {
   },
   getAnomalies: (vendorId) => request(`/vendors/${vendorId}/anomalies`),
   getEvaluation: (vendorId) => request(`/vendors/${vendorId}/eval`),
+  getWeeklySummary: (vendorId) => request(`/vendors/${vendorId}/weekly-summary`),
+  listVendorCredits: (vendorId) => request(`/vendors/${vendorId}/credits`),
+  createVendorCredit: (vendorId, payload) =>
+    request(`/vendors/${vendorId}/credits`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  payVendorCredit: (vendorId, creditId, mode = "cash") =>
+    request(`/vendors/${vendorId}/credits/${creditId}/pay`, {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    }),
   submitSupportFeedback: (payload) =>
     request("/support/feedback", {
       method: "POST",
