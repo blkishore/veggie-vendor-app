@@ -356,12 +356,12 @@ export default function VendorOverview({
         onApplied={onRefresh}
       />
 
-      <section className="card" aria-labelledby="daily-summary-heading">
-        <div className="section-header">
+      <section className="card task-surface" aria-labelledby="daily-summary-heading">
+        <div className="task-surface-head">
           <div>
-            <div className="heading-with-hint" style={{ marginBottom: "4px" }}>
-              <span className="status-pill confirmed">{t("overview.todayBadge", { date: today })}</span>
-              {autoSaveMsg && <span className="small-note">{autoSaveMsg}</span>}
+            <div className="heading-with-hint" style={{ marginBottom: "6px" }}>
+              <span className="section-kicker">{t("overview.todayBadge", { date: today })}</span>
+              {autoSaveMsg && <span className="stock-badge">{autoSaveMsg}</span>}
             </div>
             <h3 id="daily-summary-heading" className="heading-with-hint">
               <span>📅 {t("overview.heading")}</span>
@@ -372,9 +372,9 @@ export default function VendorOverview({
               {lastUpdated ? ` · ${t("overview.lastRefreshed", { time: lastUpdated })}` : ""}
             </span>
           </div>
-          <button className="ghost" type="button" onClick={onRefresh} disabled={loading}>
+          <button className="ghost btn-compact" type="button" onClick={onRefresh} disabled={loading}>
             {loading && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
-            {t("common.refresh")}
+            🔄 {t("common.refresh")}
           </button>
         </div>
 
@@ -386,15 +386,15 @@ export default function VendorOverview({
         ) : summary ? (
           <>
             <div className="grid-3">
-              <div className="card stat">
+              <div className="card stat has-accent-cost">
                 <div className="label">{t("overview.cost")}</div>
                 <div className="value">{formatINR(summary.total_cost)}</div>
               </div>
-              <div className="card stat">
+              <div className="card stat has-accent-revenue">
                 <div className="label">{t("overview.revenue")}</div>
                 <div className="value">{formatINR(summary.total_revenue)}</div>
               </div>
-              <div className={`card stat${summary.total_profit < 0 ? " negative" : " profit"}`}>
+              <div className={`card stat has-accent-profit${summary.total_profit < 0 ? " negative" : " profit"}`}>
                 <div className="label heading-with-hint">
                   <span>{t("overview.profit")}</span>
                   <InfoHint title={t("overview.profit")} text={t("hint.profit")} />
@@ -533,14 +533,15 @@ export default function VendorOverview({
         )}
       </section>
 
-      <section className="card" aria-labelledby="stock-entry-heading">
-        <div className="section-title-row">
+      <section className="card task-surface" aria-labelledby="stock-entry-heading">
+        <div className="task-surface-head">
           <div>
+            <span className="section-kicker">📦 {t("overview.saveStock")}</span>
             <h3 id="stock-entry-heading" className="heading-with-hint">
               <span>{t("overview.stockHeading")}</span>
               <InfoHint title={t("overview.stockHeading")} text={t("hint.costPerKg")} />
             </h3>
-            <p className="helper-text">{t("overview.stockHelper")}</p>
+            <p className="helper-text" style={{ marginBottom: 0 }}>{t("overview.stockHelper")}</p>
           </div>
           <div className="order-actions">
             <button
@@ -668,14 +669,15 @@ export default function VendorOverview({
         </form>
       </section>
 
-      <section className="card" aria-labelledby="procurement-heading">
-        <div className="section-title-row">
+      <section className="card task-surface" aria-labelledby="procurement-heading">
+        <div className="task-surface-head">
           <div>
+            <span className="section-kicker">🌅 {t("overview.preOrders")}</span>
             <h3 id="procurement-heading" className="heading-with-hint">
               <span>{t("overview.procurementHeading")}</span>
               <InfoHint title={t("overview.procurementHeading")} text={t("hint.procurement")} />
             </h3>
-            <p className="helper-text">{t("overview.procurementHelper")}</p>
+            <p className="helper-text" style={{ marginBottom: 0 }}>{t("overview.procurementHelper")}</p>
           </div>
         </div>
         {loading && procurement.length === 0 ? (

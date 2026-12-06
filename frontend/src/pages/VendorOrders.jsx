@@ -162,7 +162,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
         : null;
 
     return (
-      <article key={order.id} className="order-card order-card-stack">
+      <article key={order.id} className={`order-card order-card-stack status-${status}`}>
         <div style={{ width: "100%", minWidth: 0 }}>
           <div className="section-title-row" style={{ marginBottom: "4px" }}>
             <div className="order-title">
@@ -211,7 +211,7 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
           </div>
           <OrderQuickMessage orderId={order.id} />
         </div>
-        <div className="order-actions" style={{ width: "100%" }}>
+        <div className="order-workflow-group">
           {status === "pending" && (
             <>
               <button
@@ -316,16 +316,24 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
       {error && <div className="status-message error" role="alert">{error}</div>}
       {notice && <div className="status-message success" role="status">{notice}</div>}
 
-      <section>
-        <div className="section-header">
+      <section className="card task-surface" aria-labelledby="vendor-orders-heading">
+        <div className="task-surface-head">
           <div>
-            <h3 className="heading-with-hint">
+            <span className="section-kicker">🛎️ {t("nav.orders")}</span>
+            <h3 id="vendor-orders-heading" className="heading-with-hint">
               <span>{t("orders.heading")}</span>
               <InfoHint title={t("orders.heading")} text={t("hint.ordersTabs")} />
             </h3>
             <span className="small-note">{t("orders.subheading")}</span>
           </div>
-          {!loading && <span className="status-pill confirmed">{orders.length} {t("common.total")}</span>}
+          {!loading && (
+            <div className="order-actions" style={{ flexWrap: "wrap" }}>
+              {newOrders.length > 0 && (
+                <span className="status-pill pending">🆕 {t("orders.tabNew")}: {newOrders.length}</span>
+              )}
+              <span className="status-pill confirmed">{orders.length} {t("common.total")}</span>
+            </div>
+          )}
         </div>
 
         {!loading && orders.length > 0 && (
@@ -396,15 +404,14 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
         )}
       </section>
 
-      <hr className="divider" />
-
-      <section>
-        <div className="section-header">
+      <section className="card task-surface" aria-labelledby="vendor-demand-heading">
+        <div className="task-surface-head">
           <div>
-            <h3>{t("orders.demandHeading")}</h3>
+            <span className="section-kicker">📝 {t("orders.tabPending")}</span>
+            <h3 id="vendor-demand-heading">{t("orders.demandHeading")}</h3>
             <span className="small-note">{t("orders.demandSubheading")}</span>
           </div>
-          <div className="field" style={{ maxWidth: "180px" }}>
+          <div className="field" style={{ maxWidth: "190px", flex: "0 0 auto" }}>
             <label htmlFor="demand-date">{t("orders.pickupDate")}</label>
             <input
               id="demand-date"
@@ -468,12 +475,11 @@ export default function VendorOrders({ vendorId, tomorrow, onOrderChange }) {
         )}
       </section>
 
-      <hr className="divider" />
-
-      <section>
-        <div className="section-header">
+      <section className="card task-surface" aria-labelledby="vendor-payment-log-heading">
+        <div className="task-surface-head">
           <div>
-            <h3>{t("orders.paymentHeading")}</h3>
+            <span className="section-kicker">💳 {t("orders.paymentMode")}</span>
+            <h3 id="vendor-payment-log-heading">{t("orders.paymentHeading")}</h3>
             <span className="small-note">{t("orders.paymentSubheading")}</span>
           </div>
         </div>

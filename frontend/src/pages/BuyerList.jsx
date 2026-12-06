@@ -412,62 +412,71 @@ export default function BuyerList({ buyerId, buyerName }) {
   ).length;
 
   return (
-    <div style={{ paddingBottom: cartItems.length > 0 && activeMode === "order" ? "84px" : "0" }}>
+    <div style={{ paddingBottom: cartItems.length > 0 && activeMode === "order" ? "96px" : "0" }}>
       <OrderStepper
         activeStep={1}
         canVisitCart={cartItems.length > 0}
         canVisitPayment={cartItems.length > 0}
       />
 
-      <div className="section-header customer-order-header">
-        <div className="section-intro">
-          <p className="eyebrow">{t("customer.eyebrow")}</p>
-          <h2>{t("customer.heading")}</h2>
-          <p>{t("customer.greeting", { name: buyerName || "" })}</p>
-        </div>
-        <div className="field vendor-picker">
-          <div className="vendor-picker-label-row">
-            <label htmlFor="order-vendor">{t("customer.yourVendor")}</label>
-            <span className="small-note">
-              {refreshingVendors
-                ? t("customer.refreshingVendors")
-                : t("customer.vendorsCount", { count: vendors.length })}
-            </span>
+      <section className="page-hero-band" aria-label={t("customer.heading")}>
+        <div className="section-header customer-order-header" style={{ marginBottom: 0 }}>
+          <div className="section-intro">
+            <span className="section-kicker">{t("customer.eyebrow")}</span>
+            <h2>{t("customer.heading")}</h2>
+            <p className="muted-title">{t("customer.greeting", { name: buyerName || "" })}</p>
+            {currentVendor?.opening_hours && (
+              <div style={{ marginTop: "8px" }}>
+                <span className="stock-badge">
+                  🕒 {t("customer.vendorHours", { name: currentVendor.name, hours: currentVendor.opening_hours })}
+                </span>
+              </div>
+            )}
           </div>
-          <div className="vendor-picker-row">
-            <select
-              id="order-vendor"
-              value={currentVendorId}
-              onChange={handleVendorSelect}
-              disabled={loadingVendors || vendors.length === 0}
-            >
-              {vendors.length === 0 && <option value="">{t("customer.noVendors")}</option>}
-              {vendors.map((vendor) => {
-                const distance = vendor.distance_km != null ? ` (${vendor.distance_km} km)` : "";
-                const statusLabel = vendor.available === false ? ` · ${t("customer.closed")}` : "";
-                return (
-                  <option key={vendor.id} value={vendor.id}>
-                    {vendor.name}{distance}{statusLabel}
-                  </option>
-                );
-              })}
-            </select>
-            <button
-              type="button"
-              className="ghost btn-compact"
-              onClick={() => {
-                refreshVendors();
-                refreshCatalog();
-              }}
-              disabled={refreshingVendors}
-              title={t("common.refresh")}
-              aria-label={t("common.refresh")}
-            >
-              {refreshingVendors ? "⏳" : "🔄"} {t("common.refresh")}
-            </button>
+          <div className="field vendor-picker">
+            <div className="vendor-picker-label-row">
+              <label htmlFor="order-vendor">{t("customer.yourVendor")}</label>
+              <span className="small-note">
+                {refreshingVendors
+                  ? t("customer.refreshingVendors")
+                  : t("customer.vendorsCount", { count: vendors.length })}
+              </span>
+            </div>
+            <div className="vendor-picker-row">
+              <select
+                id="order-vendor"
+                value={currentVendorId}
+                onChange={handleVendorSelect}
+                disabled={loadingVendors || vendors.length === 0}
+              >
+                {vendors.length === 0 && <option value="">{t("customer.noVendors")}</option>}
+                {vendors.map((vendor) => {
+                  const distance = vendor.distance_km != null ? ` (${vendor.distance_km} km)` : "";
+                  const statusLabel = vendor.available === false ? ` · ${t("customer.closed")}` : "";
+                  return (
+                    <option key={vendor.id} value={vendor.id}>
+                      {vendor.name}{distance}{statusLabel}
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                className="ghost btn-compact"
+                onClick={() => {
+                  refreshVendors();
+                  refreshCatalog();
+                }}
+                disabled={refreshingVendors}
+                title={t("common.refresh")}
+                aria-label={t("common.refresh")}
+              >
+                {refreshingVendors ? "⏳" : "🔄"} {t("common.refresh")}
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
 
       <div className="mode-tabs" role="tablist" aria-label="Shopping modes">
         <button
@@ -526,6 +535,7 @@ export default function BuyerList({ buyerId, buyerName }) {
           onClick={() => navigate("/customer/cart")}
         >
           🧺 {t("flow.stepCart")} ({cartItems.length})
+          {cartItems.length > 0 && !hasUnresolvedCartItems ? ` · ${formatINR(cartTotal)}` : ""}
         </button>
         <InfoHint title={t("customer.heading")} text={t("hint.customerModes")} />
       </div>
@@ -535,15 +545,10 @@ export default function BuyerList({ buyerId, buyerName }) {
 
       {activeMode === "order" ? (
         <>
-          {currentVendor?.opening_hours && (
-            <div className="status-message info order-date-note">
-              <span>{t("customer.vendorHours", { name: currentVendor.name, hours: currentVendor.opening_hours })}</span>
-            </div>
-          )}
-
-          <section className="card" aria-labelledby="produce-heading">
-            <div className="section-title-row">
+          <section className="card task-surface" aria-labelledby="produce-heading">
+            <div className="task-surface-head">
               <div>
+                <span className="section-kicker">🛒 {t("customer.orderNow")}</span>
                 <h3 id="produce-heading" className="heading-with-hint">
                   <span>{t("customer.availableProduce")}</span>
                   <InfoHint title={t("customer.availableProduce")} text={t("hint.customerWeight")} />
@@ -556,7 +561,7 @@ export default function BuyerList({ buyerId, buyerName }) {
                   className="primary btn-compact"
                   onClick={() => navigate("/customer/cart")}
                 >
-                  🧺 {t("cart.goToCart")} ({cartItems.length}) →
+                  🧺 {t("cart.goToCart")} ({cartItems.length}) · {!hasUnresolvedCartItems ? formatINR(cartTotal) : "—"} →
                 </button>
               )}
             </div>
@@ -587,6 +592,7 @@ export default function BuyerList({ buyerId, buyerName }) {
                   const isKg = unit === "kg";
                   const step = isKg ? 0.25 : 1;
                   const maxStock = product.stock > 0 ? product.stock : null;
+                  const isLowStock = maxStock !== null && maxStock <= 5;
                   const chips = isKg
                     ? [
                         [0.25, "250g"],
@@ -605,35 +611,45 @@ export default function BuyerList({ buyerId, buyerName }) {
                           [3, `3 ${unit}`],
                         ];
                   const cat = (product.category || "vegetable").toLowerCase();
+                  const lineTotal = quantity > 0 ? quantity * Number(product.price || 0) : 0;
 
                   return (
                     <article
                       key={product.product_id}
                       className={`product-card modern-product-card${quantity > 0 ? " in-cart" : ""}`}
                     >
-                      <img
-                        className="product-thumb"
-                        src={resolveProduceImageUrl(product, api.resolveAssetUrl)}
-                        alt={getLocalizedName(product, lang)}
-                        loading="lazy"
-                        onError={(event) => handleProduceImageError(event, product, api.resolveAssetUrl)}
-                      />
-                      <div>
-                        <div className="product-card-badges">
-                          <span className="status-pill">
+                      <div className="produce-media">
+                        <img
+                          className="product-thumb"
+                          src={resolveProduceImageUrl(product, api.resolveAssetUrl)}
+                          alt={getLocalizedName(product, lang)}
+                          loading="lazy"
+                          onError={(event) => handleProduceImageError(event, product, api.resolveAssetUrl)}
+                        />
+                        <div className="produce-media-top">
+                          <span className="produce-cat-pill">
                             {cat === "fruits" ? `🍎 ${t("products.cat.fruits")}` : cat === "essentials" ? `🥚 ${t("products.cat.essentials")}` : `🥬 ${t("products.cat.vegetable")}`}
                           </span>
-                          <span className="unit-chip">{unit}</span>
+                          {quantity > 0 && (
+                            <span className="produce-cart-badge">
+                              ✓ {formatQuantityUnit(quantity, unit)}
+                            </span>
+                          )}
                         </div>
+                      </div>
+                      <div className="produce-body">
                         <div className="product-name">{getLocalizedName(product, lang)}</div>
-                        <div className="order-meta">
-                          <strong>{formatINR(product.price)}</strong> / {unit}
+                        <div className="produce-price-row">
+                          <span>
+                            <strong className="produce-price-main">{formatINR(product.price)}</strong>{" "}
+                            <span className="produce-price-unit">/ {unit}</span>
+                          </span>
+                          {maxStock && (
+                            <span className={`stock-badge${isLowStock ? " is-low" : ""}`}>
+                              {t("customer.inStock", { stock: maxStock, unit })}
+                            </span>
+                          )}
                         </div>
-                        {maxStock && (
-                          <div className="order-meta">
-                            {t("customer.inStock", { stock: maxStock, unit })}
-                          </div>
-                        )}
                       </div>
                       <div className="weight-chips" role="group" aria-label={t("hint.customerWeight")}>
                         {chips.map(([wVal, wLabel]) => {
@@ -652,7 +668,7 @@ export default function BuyerList({ buyerId, buyerName }) {
                           );
                         })}
                       </div>
-                      <div className="quantity-controls">
+                      <div className={`quantity-controls qty-stepper${quantity > 0 ? " is-active" : ""}`}>
                         <button
                           className="ghost small"
                           type="button"
@@ -662,9 +678,10 @@ export default function BuyerList({ buyerId, buyerName }) {
                         >
                           −
                         </button>
-                        <span className="quantity-value" aria-live="polite">
-                          {quantity > 0 ? formatQuantityUnit(quantity, unit) : "0"}
-                        </span>
+                        <div className="quantity-value" aria-live="polite">
+                          <div>{quantity > 0 ? formatQuantityUnit(quantity, unit) : "0"}</div>
+                          {quantity > 0 && <div className="qty-line-total">{formatINR(lineTotal)}</div>}
+                        </div>
                         <button
                           className="ghost small"
                           type="button"
@@ -683,10 +700,13 @@ export default function BuyerList({ buyerId, buyerName }) {
           </section>
 
           {myOrders.length > 0 && (
-            <section id="my-orders-section" className="card" style={{ marginTop: "18px" }} aria-labelledby="my-orders-heading">
-              <div className="section-title-row">
-                <h3 id="my-orders-heading">{t("customer.recentOrders")}</h3>
-                <span className="small-note">{myOrders.length} {t("common.total")}</span>
+            <section id="my-orders-section" className="card task-surface" style={{ marginTop: "18px" }} aria-labelledby="my-orders-heading">
+              <div className="task-surface-head">
+                <div>
+                  <span className="section-kicker">📦 {t("nav.myOrders")}</span>
+                  <h3 id="my-orders-heading">{t("customer.recentOrders")}</h3>
+                </div>
+                <span className="status-pill confirmed">{myOrders.length} {t("common.total")}</span>
               </div>
               <div className="order-list">
                 {myOrders.slice(0, 5).map((order) => {
@@ -705,7 +725,7 @@ export default function BuyerList({ buyerId, buyerName }) {
                   return (
                     <article
                       key={order.id}
-                      className={`order-card order-card-stack${isExpanded ? " expanded" : ""}`}
+                      className={`order-card order-card-stack status-${status}${isExpanded ? " expanded" : ""}`}
                     >
                       <div style={{ width: "100%" }}>
                         <button

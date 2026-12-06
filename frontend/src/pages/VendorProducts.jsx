@@ -623,8 +623,13 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
         )}
       </section>
 
-      <section className="card">
-        <h4>{t("products.formHeading")}</h4>
+      <section className="card task-surface">
+        <div className="task-surface-head">
+          <div>
+            <span className="section-kicker">➕ {t("products.saveListing")}</span>
+            <h4 style={{ marginBottom: 0 }}>{t("products.formHeading")}</h4>
+          </div>
+        </div>
         <form onSubmit={handleSubmit}>
           <div className="field-row">
             <div className="field">
@@ -881,10 +886,13 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
         </form>
       </section>
 
-      <section>
-        <div className="section-title-row">
-          <h4>{t("products.yourListings")}</h4>
-          <span className="small-note">
+      <section className="card task-surface">
+        <div className="task-surface-head">
+          <div>
+            <span className="section-kicker">🥕 {t("nav.products")}</span>
+            <h4 style={{ marginBottom: 0 }}>{t("products.yourListings")}</h4>
+          </div>
+          <span className="status-pill confirmed">
             {catalog.length === 1
               ? t("products.countSingle", { count: catalog.length })
               : t("products.countPlural", { count: catalog.length })}
@@ -923,24 +931,37 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                     stock: String(item.stock ?? 0),
                   };
                   const isCardSaving = savingCardId === item.id;
+                  const numericStock = Number(item.stock ?? 0);
+                  const isLowStock = numericStock <= 5;
                   return (
-                    <article key={item.id} className="product-card">
-                      <img
-                        className="product-thumb"
-                        src={resolveProduceImageUrl(item, api.resolveAssetUrl)}
-                        alt={getLocalizedName(item, lang)}
-                        loading="lazy"
-                        onError={(event) => handleProduceImageError(event, item, api.resolveAssetUrl)}
-                      />
-                      <div>
+                    <article key={item.id} className="product-card modern-product-card">
+                      <div className="produce-media">
+                        <img
+                          className="product-thumb"
+                          src={resolveProduceImageUrl(item, api.resolveAssetUrl)}
+                          alt={getLocalizedName(item, lang)}
+                          loading="lazy"
+                          onError={(event) => handleProduceImageError(event, item, api.resolveAssetUrl)}
+                        />
+                        <div className="produce-media-top">
+                          <span className="produce-cat-pill">{categoryLabel(cat)}</span>
+                          <span className={`status-pill${item.available ? " confirmed" : " cancelled"}`}>
+                            {item.available ? t("products.available") : t("products.unavailable")}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="produce-body">
                         <div className="product-name heading-with-hint">
                           <span>{getLocalizedName(item, lang)}</span>
                           {isCardSaving && <span className="loading-spinner inline-spinner" aria-hidden="true" />}
                         </div>
-                        <div className="order-actions" style={{ marginTop: "4px" }}>
-                          <span className="status-pill">{categoryLabel(cat)}</span>
-                          <span className={`status-pill${item.available ? " confirmed" : " cancelled"}`}>
-                            {item.available ? t("products.available") : t("products.unavailable")}
+                        <div className="produce-price-row">
+                          <span>
+                            <strong className="produce-price-main">{formatINR(item.price)}</strong>{" "}
+                            <span className="produce-price-unit">/ {unit}</span>
+                          </span>
+                          <span className={`stock-badge${isLowStock ? " is-low" : ""}`}>
+                            {t("products.stockValue", { stock: numericStock })}
                           </span>
                         </div>
                       </div>

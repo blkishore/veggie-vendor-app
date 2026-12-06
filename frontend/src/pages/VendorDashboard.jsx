@@ -73,11 +73,42 @@ export default function VendorDashboard({
         navigate(`/vendor/${tab}`);
       }}
     >
-      <div className="section-header" style={{ marginBottom: "14px" }}>
-        <div>
-          <h3 className="muted-title">{t("dashboard.subtitle")}</h3>
+      <section className="page-hero-band" aria-label={vendorName || t("dashboard.defaultTitle")}>
+        <div className="section-header" style={{ marginBottom: "12px" }}>
+          <div>
+            <span className="section-kicker">🌿 {vendorName || t("dashboard.defaultTitle")}</span>
+            <h3 style={{ margin: "2px 0 4px" }}>{t("dashboard.subtitle")}</h3>
+          </div>
+          {lastUpdated && (
+            <span className="stock-badge">
+              🕒 {t("overview.lastRefreshed", { time: lastUpdated })}
+            </span>
+          )}
         </div>
-      </div>
+        <div className="mode-tabs" role="tablist" aria-label={t("dashboard.defaultTitle")} style={{ marginBottom: 0 }}>
+          {[
+            ["overview", "📊", t("nav.overview")],
+            ["orders", "🛎️", t("nav.orders")],
+            ["products", "🥕", t("nav.products")],
+            ["gallery", "🖼️", t("nav.gallery")],
+            ["settings", "⚙️", t("nav.settings")],
+          ].map(([tabId, icon, label]) => (
+            <button
+              key={tabId}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tabId}
+              className={`mode-tab${activeTab === tabId ? " active" : ""}`}
+              onClick={() => {
+                setError(null);
+                navigate(`/vendor/${tabId}`);
+              }}
+            >
+              {icon} {label}
+            </button>
+          ))}
+        </div>
+      </section>
 
       {error && <div className="status-message error" role="alert">{error}</div>}
 
@@ -94,14 +125,10 @@ export default function VendorDashboard({
         />
       )}
       {activeTab === "orders" && (
-        <section className="card">
-          <VendorOrders vendorId={vendorId} tomorrow={tomorrow} onOrderChange={loadAll} />
-        </section>
+        <VendorOrders vendorId={vendorId} tomorrow={tomorrow} onOrderChange={loadAll} />
       )}
       {activeTab === "products" && (
-        <section className="card">
-          <VendorProducts vendorId={vendorId} onCatalogUpdated={loadAll} />
-        </section>
+        <VendorProducts vendorId={vendorId} onCatalogUpdated={loadAll} />
       )}
       {activeTab === "gallery" && (
         <section className="card">
