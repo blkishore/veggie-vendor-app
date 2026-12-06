@@ -16,6 +16,8 @@ RUN useradd --create-home --shell /bin/bash appuser
 
 COPY --chown=appuser:appuser . .
 
+RUN mkdir -p /app/instance/uploads && chown -R appuser:appuser /app/instance
+
 USER appuser
 
 EXPOSE 5000

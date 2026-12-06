@@ -369,19 +369,22 @@ def _node_synthesize(state: CopilotState) -> dict[str, Any]:
 
 def _build_checkpointer(sqlite_path: str | None = None):
     if sqlite_path:
-        parent_dir = os.path.dirname(os.path.abspath(sqlite_path))
-        os.makedirs(parent_dir, exist_ok=True)
-        conn = sqlite3.connect(sqlite_path, check_same_thread=False)
-        checkpointer = SqliteSaver(conn)
-        checkpointer.setup()
-        return checkpointer
+        try:
+            parent_dir = os.path.dirname(os.path.abspath(sqlite_path))
+            os.makedirs(parent_dir, exist_ok=True)
+            conn = sqlite3.connect(sqlite_path, check_same_thread=False)
+            checkpointer = SqliteSaver(conn)
+            checkpointer.setup()
+            return checkpointer
+        except OSError:
+            return MemorySaver()
     return MemorySaver()
 
 
 _DEFAULT_CHECKPOINTER = _build_checkpointer(
     os.environ.get("COPILOT_CHECKPOINT_DB")
     or os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        os.path.dirname(os.path.abspath(__file__)),
         "instance",
         "copilot_checkpoints.sqlite",
     )

@@ -120,13 +120,21 @@ def test_langgraph_routing_and_hitl_interrupt_resume(app, seeded):
         assert req.payment_status == "token_paid"
 
 
-def test_checkpoint_database_creates_missing_parent_directory(tmp_path):
+def test_checkpoint_database_creates_missing_parent_directory(tmp_path, monkeypatch):
     checkpoint_path = tmp_path / "nested" / "copilot.sqlite"
 
     checkpointer = _build_checkpointer(str(checkpoint_path))
 
     assert checkpoint_path.is_file()
     checkpointer.conn.close()
+
+    # Unwritable path falls back gracefully to in-memory saver instead of crashing boot
+    def _deny(*_args, **_kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("os.makedirs", _deny)
+    fallback = _build_checkpointer("/forbidden/instance/copilot.sqlite")
+    assert fallback is not None
 
 
 def test_anomaly_detection_eval_harness_and_flask_endpoints(client, app, seeded):
