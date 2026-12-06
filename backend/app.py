@@ -4685,6 +4685,83 @@ def mark_vendor_credit_paid(vendor_id, credit_id):
     return jsonify(entry.to_dict())
 
 
+@app.get("/data-deletion")
+@app.get("/api/data-deletion")
+def data_deletion_instructions():
+    """Public Data Deletion Instructions page for Meta App Review and Play Store compliance."""
+    html = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Veggie Vendor — Data Deletion Instructions</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: #f5f7f3; color: #1d2b24; line-height: 1.6; }
+    main { max-width: 720px; margin: 0 auto; background: #fff; padding: 28px; border-radius: 16px; border: 1px solid #e1e8e1; }
+    h1 { color: #173c2c; margin-top: 0; font-size: 24px; }
+    h2 { color: #205239; font-size: 17px; margin-top: 22px; }
+    ol { padding-left: 20px; }
+    li { margin-bottom: 10px; }
+    a { color: #2d6a48; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Veggie Vendor — User Data Deletion Instructions</h1>
+    <p>You can permanently delete your Veggie Vendor account and all associated personal data (profile, phone number, orders, stock entries, uploaded photos, and notification tokens) at any time.</p>
+    <h2>How to Request Account &amp; Data Deletion</h2>
+    <ol>
+      <li><strong>In-App Request:</strong> Sign in to the Veggie Vendor web or Android app, open <em>Support &amp; Feedback</em>, select <strong>Account Support</strong>, and submit a request stating <em>"Delete my account and data"</em> with your registered phone number and role (Customer or Vendor).</li>
+      <li><strong>WhatsApp / Direct Support:</strong> If you interacted via WhatsApp Cloud notifications or cannot sign in, reply requesting <em>account deletion</em> along with your registered phone number.</li>
+      <li><strong>Deletion Scope &amp; Timeline:</strong> Verified requests delete your user account, vendor/customer profile, active device tokens, notification inbox, and stored uploads across SQL/MongoDB databases within <strong>7 days</strong>.</li>
+    </ol>
+    <p><a href="/privacy-policy">Read Privacy Policy</a></p>
+  </main>
+</body>
+</html>"""
+    return Response(html, status=200, mimetype="text/html")
+
+
+@app.get("/privacy-policy")
+@app.get("/api/privacy-policy")
+def privacy_policy():
+    """Public Privacy Policy page for Meta App Review and Play Store compliance."""
+    html = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Veggie Vendor — Privacy Policy</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: #f5f7f3; color: #1d2b24; line-height: 1.6; }
+    main { max-width: 720px; margin: 0 auto; background: #fff; padding: 28px; border-radius: 16px; border: 1px solid #e1e8e1; }
+    h1 { color: #173c2c; margin-top: 0; font-size: 24px; }
+    h2 { color: #205239; font-size: 17px; margin-top: 22px; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 8px; }
+    a { color: #2d6a48; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Veggie Vendor — Privacy Policy</h1>
+    <p>Veggie Vendor collects only the minimum data needed to operate local produce stalls, orders, stock management, and delivery/pickup alerts:</p>
+    <ul>
+      <li><strong>Account Information:</strong> Name, phone number, account role (Vendor or Customer), and optional stall GPS/opening hours.</li>
+      <li><strong>Orders &amp; Ledger Data:</strong> Customer orders, tomorrow's pre-orders, daily stock logs, and vendor payment/credit notes.</li>
+      <li><strong>User-Uploaded Media:</strong> Product photos, UPI QR images, and voice recordings submitted by users for bill scanning or voice catalog entry.</li>
+      <li><strong>Notifications:</strong> Optional Firebase push tokens and WhatsApp/SMS order and OTP notifications.</li>
+    </ul>
+    <h2>Data Sharing &amp; Retention</h2>
+    <p>We do not sell personal data. Phone numbers and order status are shared only between the customer and the selected vendor to fulfill orders, plus configured AI/messaging subprocessors when triggered by the user.</p>
+    <h2>Account Deletion</h2>
+    <p>To permanently delete your account and personal records, see our <a href="/data-deletion">Data Deletion Instructions</a>.</p>
+  </main>
+</body>
+</html>"""
+    return Response(html, status=200, mimetype="text/html")
+
+
 @app.get("/api/app-version")
 def app_version():
     """Latest mobile APK / web build metadata for in-app update prompts.

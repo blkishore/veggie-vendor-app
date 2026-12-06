@@ -17,6 +17,18 @@ def test_health(client):
     assert resp.get_json()["status"] == "ok"
 
 
+def test_public_legal_and_data_deletion_pages(client):
+    for path in ("/data-deletion", "/api/data-deletion"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert "Data Deletion Instructions" in r.get_data(as_text=True)
+
+    for path in ("/privacy-policy", "/api/privacy-policy"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert "Privacy Policy" in r.get_data(as_text=True)
+
+
 def test_list_products_empty(client):
     resp = client.get("/api/products")
     assert resp.status_code == 200
