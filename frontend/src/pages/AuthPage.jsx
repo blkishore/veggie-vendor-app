@@ -41,6 +41,17 @@ export default function AuthPage({ onLogin }) {
     if (submitting) return;
     setError(null);
     setNotice(null);
+    if (mode === "register") {
+      const digits = form.phone.replace(/\D/g, "");
+      if (digits.length < 10) {
+        setError(t("auth.phoneInvalid"));
+        return;
+      }
+      if ((form.password || "").length < 4) {
+        setError(t("auth.passwordTooShort"));
+        return;
+      }
+    }
     setSubmitting(true);
 
     try {
@@ -373,7 +384,10 @@ export default function AuthPage({ onLogin }) {
             {isRegistering && (
               <div className="field-row">
                 <div className="field">
-                  <label htmlFor="account-name">{t("auth.yourName")}</label>
+                  <label htmlFor="account-name">
+                    {t("auth.yourName")}
+                    <span className="req-star" aria-hidden="true">*</span>
+                  </label>
                   <input
                     id="account-name"
                     autoComplete="name"
@@ -388,7 +402,10 @@ export default function AuthPage({ onLogin }) {
 
             <div className="field-row">
               <div className="field">
-                <label htmlFor="account-phone">{t("auth.phone")}</label>
+                <label htmlFor="account-phone">
+                  {t("auth.phone")}
+                  <span className="req-star" aria-hidden="true">*</span>
+                </label>
                 <input
                   id="account-phone"
                   type="tel"
@@ -405,7 +422,10 @@ export default function AuthPage({ onLogin }) {
             <div className="field-row">
               <div className="field">
                 <div className="password-label-row">
-                  <label htmlFor="account-password">{t("auth.password")}</label>
+                  <label htmlFor="account-password">
+                    {t("auth.password")}
+                    <span className="req-star" aria-hidden="true">*</span>
+                  </label>
                   {!isRegistering && (
                     <button
                       type="button"

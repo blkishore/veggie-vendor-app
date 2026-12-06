@@ -222,13 +222,19 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
       setError(t("products.newProductRequired"));
       return;
     }
+    const stockTrimmed = String(form.stock ?? "").trim();
+    const stockValue = stockTrimmed === "" ? Number.NaN : Number(stockTrimmed);
+    if (!Number.isFinite(stockValue) || stockValue < 0) {
+      setError(t("products.stockRequired"));
+      return;
+    }
 
     setSaving(true);
     try {
       let finalPrice = null;
       if (form.price.trim() !== "") {
         finalPrice = Number(form.price);
-        if (!Number.isFinite(finalPrice) || finalPrice < 0) {
+        if (!Number.isFinite(finalPrice) || finalPrice <= 0) {
           setError(t("products.priceRequired"));
           return;
         }
@@ -239,7 +245,7 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
         try {
           const market = await api.getMarketPrice(lookupName, lookupUnit);
           const marketPrice = Number(market?.price);
-          if (market?.price == null || !Number.isFinite(marketPrice) || marketPrice < 0) {
+          if (market?.price == null || !Number.isFinite(marketPrice) || marketPrice <= 0) {
             setError(t("products.priceRequired"));
             return;
           }
@@ -362,7 +368,7 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
       delete cardTimersRef.current[item.id];
     }
     const priceValue = draft.price.trim() === "" ? Number.NaN : Number(draft.price);
-    if (!Number.isFinite(priceValue) || priceValue < 0) {
+    if (!Number.isFinite(priceValue) || priceValue <= 0) {
       setError(t("products.priceRequired"));
       return;
     }
@@ -409,7 +415,7 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
       const qty = Number(cardEdits[item.id]?.stock ?? item.stock ?? 0) || 1;
       const sellPrice = Number(cardEdits[item.id]?.price ?? item.price ?? 0);
       const priceDraft = String(cardEdits[item.id]?.price ?? item.price ?? "").trim();
-      if (!priceDraft || !Number.isFinite(sellPrice) || sellPrice < 0) {
+      if (!priceDraft || !Number.isFinite(sellPrice) || sellPrice <= 0) {
         setError(t("products.priceRequired"));
         return;
       }
@@ -622,7 +628,10 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
         <form onSubmit={handleSubmit}>
           <div className="field-row">
             <div className="field">
-              <label htmlFor="catalog-product">{t("products.productLabel")}</label>
+              <label htmlFor="catalog-product">
+                {t("products.productLabel")}
+                <span className="req-star" aria-hidden="true">*</span>
+              </label>
               <select
                 id="catalog-product"
                 value={isAddingNew && products.length === 0 ? NEW_PRODUCT_VALUE : form.product_id}
@@ -648,7 +657,10 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
             </div>
             <div className="field">
               <div className="password-label-row">
-                <label htmlFor="catalog-price">{t("products.pricePerUnit")}</label>
+                <label htmlFor="catalog-price">
+                  {t("products.pricePerUnit")}
+                  <span className="req-star" aria-hidden="true">*</span>
+                </label>
                 <button
                   type="button"
                   className="text-button"
@@ -666,17 +678,21 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
               <input
                 id="catalog-price"
                 type="number"
-                min="0"
+                min="0.01"
                 step="0.01"
                 inputMode="decimal"
                 value={form.price}
                 onChange={(event) => setForm({ ...form, price: event.target.value })}
                 placeholder={t("products.priceAutoPlaceholder")}
+                required
               />
               {priceHint && <span className="small-note">{priceHint}</span>}
             </div>
             <div className="field">
-              <label htmlFor="catalog-stock">{t("products.availableStock")}</label>
+              <label htmlFor="catalog-stock">
+                {t("products.availableStock")}
+                <span className="req-star" aria-hidden="true">*</span>
+              </label>
               <input
                 id="catalog-stock"
                 type="number"
@@ -685,7 +701,8 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
                 inputMode="decimal"
                 value={form.stock}
                 onChange={(event) => setForm({ ...form, stock: event.target.value })}
-                placeholder={t("common.optional")}
+                placeholder="e.g. 10"
+                required
               />
             </div>
           </div>
@@ -705,7 +722,10 @@ export default function VendorProducts({ vendorId, onCatalogUpdated }) {
               </div>
               <div className="field-row">
                 <div className="field">
-                  <label htmlFor="new-product-name">{t("products.newProductName")}</label>
+                  <label htmlFor="new-product-name">
+                    {t("products.newProductName")}
+                    <span className="req-star" aria-hidden="true">*</span>
+                  </label>
                   <input
                     id="new-product-name"
                     type="text"

@@ -320,3 +320,26 @@ test("produceImage resolves default and fallback image URLs for every item", () 
     "https://veggie.example/api/produce-image?name=Onion&category=vegetable&format=svg"
   );
 });
+
+test("mandatory field validation messages exist across English, Tamil, and Hindi", () => {
+  const keys = [
+    "auth.phoneInvalid",
+    "overview.productRequired",
+    "overview.sellingPriceRequired",
+    "overview.costRequired",
+    "products.priceRequired",
+    "products.stockRequired",
+    "cart.customerNameRequired",
+    "cart.phoneRequired",
+    "settings.businessNameRequired",
+    "settings.openingHoursInvalid",
+  ];
+  for (const key of keys) {
+    const en = translate("en", key);
+    const ta = translate("ta", key);
+    const hi = translate("hi", key);
+    assert.ok(en && en !== key, `Missing English translation for ${key}`);
+    assert.ok(ta && ta !== key && ta !== en, `Missing Tamil translation for ${key}`);
+    assert.ok(hi && hi !== key && hi !== en, `Missing Hindi translation for ${key}`);
+  }
+});

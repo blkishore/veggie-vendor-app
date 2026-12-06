@@ -39,11 +39,20 @@ export default function VendorSettings({ vendorId, profile }) {
     event.preventDefault();
     setError(null);
     setNotice(null);
+    if (!form.name.trim()) {
+      setError(t("settings.businessNameRequired"));
+      return;
+    }
+    const hoursTrimmed = form.opening_hours.trim();
+    if (!/^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$/.test(hoursTrimmed)) {
+      setError(t("settings.openingHoursInvalid"));
+      return;
+    }
     setSaving(true);
     try {
       const updated = await api.updateVendor(vendorId, {
         name: form.name.trim(),
-        opening_hours: form.opening_hours.trim(),
+        opening_hours: hoursTrimmed,
         category: form.category,
         upi_id: form.upi_id.trim(),
         available: form.available,
@@ -166,7 +175,10 @@ export default function VendorSettings({ vendorId, profile }) {
       <form onSubmit={handleSave} aria-busy={saving}>
         <div className="field-row">
           <div className="field">
-            <label htmlFor="settings-name">{t("settings.businessName")}</label>
+            <label htmlFor="settings-name">
+              {t("settings.businessName")}
+              <span className="req-star" aria-hidden="true">*</span>
+            </label>
             <input
               id="settings-name"
               value={form.name}
@@ -175,12 +187,16 @@ export default function VendorSettings({ vendorId, profile }) {
             />
           </div>
           <div className="field">
-            <label htmlFor="settings-hours">{t("settings.openingHours")}</label>
+            <label htmlFor="settings-hours">
+              {t("settings.openingHours")}
+              <span className="req-star" aria-hidden="true">*</span>
+            </label>
             <input
               id="settings-hours"
               value={form.opening_hours}
               onChange={(event) => setForm({ ...form, opening_hours: event.target.value })}
               placeholder="09:00-21:00"
+              pattern="\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}"
               required
             />
           </div>

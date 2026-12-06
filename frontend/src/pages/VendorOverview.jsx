@@ -168,8 +168,24 @@ export default function VendorOverview({
     event.preventDefault();
     setError(null);
     setNotice(null);
+    if (!form.product_id) {
+      setError(t("overview.productRequired"));
+      return;
+    }
+    const purchasedQty = form.purchased_qty === "" ? 0 : Number(form.purchased_qty);
+    const soldQty = form.sold_qty === "" ? 0 : Number(form.sold_qty);
     if (!form.purchased_qty && !form.sold_qty) {
       setError(t("overview.qtyRequired"));
+      return;
+    }
+    const unitCost = form.unit_cost === "" ? Number.NaN : Number(form.unit_cost);
+    if (purchasedQty > 0 && (!Number.isFinite(unitCost) || unitCost < 0)) {
+      setError(t("overview.costRequired"));
+      return;
+    }
+    const sellingPrice = form.unit_price === "" ? Number.NaN : Number(form.unit_price);
+    if (!Number.isFinite(sellingPrice) || sellingPrice <= 0) {
+      setError(t("overview.sellingPriceRequired"));
       return;
     }
     setSavingStock(true);
@@ -177,10 +193,10 @@ export default function VendorOverview({
       vendor_id: vendorId,
       product_id: Number(form.product_id),
       stock_date: today,
-      ...(form.purchased_qty !== "" && { purchased_qty: Number(form.purchased_qty) }),
-      ...(form.unit_cost !== "" && { unit_cost: Number(form.unit_cost) }),
-      ...(form.sold_qty !== "" && { sold_qty: Number(form.sold_qty) }),
-      ...(form.unit_price !== "" && { unit_price: Number(form.unit_price) }),
+      ...(form.purchased_qty !== "" && { purchased_qty: purchasedQty }),
+      ...(form.unit_cost !== "" && { unit_cost: unitCost }),
+      ...(form.sold_qty !== "" && { sold_qty: soldQty }),
+      unit_price: sellingPrice,
     };
     try {
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -240,6 +256,11 @@ export default function VendorOverview({
       clearTimeout(rowTimersRef.current[pid]);
       delete rowTimersRef.current[pid];
     }
+    const sellingPrice = String(draft.unit_price ?? "").trim() === "" ? Number.NaN : Number(draft.unit_price);
+    if (!Number.isFinite(sellingPrice) || sellingPrice <= 0) {
+      setError(t("overview.sellingPriceRequired"));
+      return;
+    }
     delete dirtyRowsRef.current[pid];
     setSavingRowId(pid);
     setError(null);
@@ -251,7 +272,7 @@ export default function VendorOverview({
         purchased_qty: Number(draft.purchased_qty || 0),
         unit_cost: Number(draft.unit_cost || 0),
         sold_qty: Number(draft.sold_qty || 0),
-        unit_price: Number(draft.unit_price || 0),
+        unit_price: sellingPrice,
       });
       setAutoSaveMsg(t("overview.autoSavedBadge"));
       await onRefresh();
@@ -447,9 +468,10 @@ export default function VendorOverview({
                             <div className="inline-unit-cell">
                               <input
                                 type="number"
-                                min="0"
+                                min="0.01"
                                 step="0.5"
                                 inputMode="decimal"
+                                required
                                 className="table-inline-input"
                                 aria-label={`${getLocalizedName(item, lang)} ${t("overview.costPerUnit")}`}
                                 value={draft.unit_cost}
@@ -482,9 +504,10 @@ export default function VendorOverview({
                             <div className="inline-unit-cell">
                               <input
                                 type="number"
-                                min="0"
+                                min="0.01"
                                 step="0.5"
                                 inputMode="decimal"
+                                required
                                 className="table-inline-input"
                                 aria-label={`${getLocalizedName(item, lang)} ${t("overview.sellingPrice")}`}
                                 value={draft.unit_price}
@@ -550,7 +573,10 @@ export default function VendorOverview({
         <form onSubmit={handleSubmitStock} aria-busy={savingStock}>
           <div className="field-row">
             <div className="field">
-              <label htmlFor="stock-product">{t("products.productLabel")}</label>
+              <label htmlFor="stock-product">
+                {t("products.productLabel")}
+                <span className="req-star" aria-hidden="true">*</span>
+              </label>
               <select
                 id="stock-product"
                 value={form.product_id}
@@ -566,7 +592,10 @@ export default function VendorOverview({
               </select>
             </div>
             <div className="field">
-              <label htmlFor="stock-purchased">{t("overview.purchasedQty")}</label>
+              <label htmlFor="stock-purchased">
+                {t("overview.purchasedQty")}
+                <span className="req-star" aria-hidden="true">*</span>
+              </label>
               <input
                 id="stock-purchased"
                 type="number"
@@ -576,11 +605,15 @@ export default function VendorOverview({
                 value={form.purchased_qty}
                 onChange={(event) => setForm({ ...form, purchased_qty: event.target.value })}
                 placeholder="e.g. 10"
+                required={form.sold_qty === ""}
               />
             </div>
             <div className="field">
               <label htmlFor="stock-cost" className="heading-with-hint">
-                <span>{t("overview.costPerUnit")}</span>
+                <span>
+                  {t("overview.costPerUnit")}
+                  <span className="req-star" aria-hidden="true">*</span>
+                </span>
                 <InfoHint title={t("overview.costPerUnit")} text={t("hint.costPerKg")} />
               </label>
               <input
@@ -592,6 +625,7 @@ export default function VendorOverview({
                 value={form.unit_cost}
                 onChange={(event) => setForm({ ...form, unit_cost: event.target.value })}
                 placeholder="e.g. 24.00"
+                required={Number(form.purchased_qty || 0) > 0}
               />
             </div>
           </div>
@@ -610,16 +644,20 @@ export default function VendorOverview({
               />
             </div>
             <div className="field">
-              <label htmlFor="stock-price">{t("overview.sellingPrice")}</label>
+              <label htmlFor="stock-price">
+                {t("overview.sellingPrice")}
+                <span className="req-star" aria-hidden="true">*</span>
+              </label>
               <input
                 id="stock-price"
                 type="number"
-                min="0"
+                min="0.01"
                 step="0.01"
                 inputMode="decimal"
                 value={form.unit_price}
                 onChange={(event) => setForm({ ...form, unit_price: event.target.value })}
                 placeholder="e.g. 32.00"
+                required
               />
             </div>
           </div>

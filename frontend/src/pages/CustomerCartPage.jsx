@@ -234,31 +234,48 @@ export default function CustomerCartPage() {
             </div>
 
             <div className="field" style={{ marginBottom: "10px" }}>
-              <label htmlFor="cart-cust-name">{t("cart.customerName")}</label>
+              <label htmlFor="cart-cust-name">
+                {t("cart.customerName")}
+                <span className="req-star" aria-hidden="true">*</span>
+              </label>
               <input
                 id="cart-cust-name"
                 type="text"
                 value={checkoutDetails.customerName}
-                onChange={(e) => setCheckoutDetails((p) => ({ ...p, customerName: e.target.value }))}
+                onChange={(e) => {
+                  if (cartError) setCartError(null);
+                  setCheckoutDetails((p) => ({ ...p, customerName: e.target.value }));
+                }}
                 placeholder={t("auth.yourNamePlaceholder")}
+                required
               />
             </div>
 
             <div className="field" style={{ marginBottom: "10px" }}>
-              <label htmlFor="cart-cust-phone">{t("auth.phone")}</label>
+              <label htmlFor="cart-cust-phone">
+                {t("auth.phone")}
+                <span className="req-star" aria-hidden="true">*</span>
+              </label>
               <input
                 id="cart-cust-phone"
                 type="tel"
                 inputMode="tel"
                 value={checkoutDetails.contactPhone}
-                onChange={(e) => setCheckoutDetails((p) => ({ ...p, contactPhone: e.target.value }))}
+                onChange={(e) => {
+                  if (cartError) setCartError(null);
+                  setCheckoutDetails((p) => ({ ...p, contactPhone: e.target.value }));
+                }}
                 placeholder={t("auth.phonePlaceholder")}
+                required
               />
             </div>
 
             {isDelivery ? (
               <div className="field" style={{ marginBottom: "10px" }}>
-                <label htmlFor="cart-address">{t("cart.deliveryAddress")}</label>
+                <label htmlFor="cart-address">
+                  {t("cart.deliveryAddress")}
+                  <span className="req-star" aria-hidden="true">*</span>
+                </label>
                 <textarea
                   id="cart-address"
                   rows={2}
@@ -268,6 +285,7 @@ export default function CustomerCartPage() {
                     setCheckoutDetails((p) => ({ ...p, deliveryAddress: e.target.value }));
                   }}
                   placeholder={t("cart.deliveryAddressPlaceholder")}
+                  required
                 />
               </div>
             ) : (
@@ -314,6 +332,15 @@ export default function CustomerCartPage() {
               className="primary order-submit"
               disabled={hasUnresolvedItems}
               onClick={() => {
+                if ((checkoutDetails.customerName || "").trim().length < 2) {
+                  setCartError(t("cart.customerNameRequired"));
+                  return;
+                }
+                const digits = (checkoutDetails.contactPhone || "").replace(/\D/g, "");
+                if (digits.length < 10) {
+                  setCartError(t("cart.phoneRequired"));
+                  return;
+                }
                 if (isDelivery && !(checkoutDetails.deliveryAddress || "").trim()) {
                   setCartError(t("cart.deliveryAddressRequired"));
                   return;
