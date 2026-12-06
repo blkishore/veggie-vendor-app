@@ -1469,6 +1469,37 @@ def test_whatsapp_webhook_and_activate_url(client, seeded, monkeypatch):
         for m in v_msgs
     )
 
+    # 5. Template messaging auto-uses en_US for jaspers_market_order_confirmation_v1 and collapses newlines
+    import messaging as messaging_module
+
+    sent_payloads = []
+    monkeypatch.setenv("WHATSAPP_TOKEN", "wa-token-test")
+    monkeypatch.setenv("WHATSAPP_PHONE_NUMBER_ID", "1234567890")
+    monkeypatch.setenv("WHATSAPP_TEMPLATE_NAME", "jaspers_market_order_confirmation_v1")
+    monkeypatch.delenv("WHATSAPP_TEMPLATE_LANG", raising=False)
+
+    class _DummyResp:
+        status_code = 200
+        text = "{}"
+
+    monkeypatch.setattr(
+        messaging_module.httpx,
+        "post",
+        lambda url, headers=None, json=None, timeout=6.0: sent_payloads.append(json) or _DummyResp(),
+    )
+    ok_tpl = messaging_module._send_whatsapp_cloud_message(
+        "+919000000001",
+        brand_name="Veggie Vendor",
+        title="Order #1\nAccepted",
+        body="Total\t₹40.00",
+        tracking_url="https://veggie.example.com/track/ABC",
+    )
+    assert ok_tpl is True
+    assert sent_payloads[0]["template"]["name"] == "jaspers_market_order_confirmation_v1"
+    assert sent_payloads[0]["template"]["language"]["code"] == "en_US"
+    body_params = sent_payloads[0]["template"]["components"][0]["parameters"]
+    assert "\n" not in body_params[0]["text"] and "\t" not in body_params[1]["text"]
+
 
 def test_password_reset_requires_otp_prevents_enumeration_and_change_password(client, seeded, monkeypatch):
     import re

@@ -139,14 +139,17 @@ def _send_whatsapp_cloud_message(
 
     url = f"https://graph.facebook.com/v21.0/{phone_number_id}/messages"
     template_name = os.environ.get("WHATSAPP_TEMPLATE_NAME", "").strip()
-    template_lang = os.environ.get("WHATSAPP_TEMPLATE_LANG", "en").strip() or "en"
+    default_lang = "en_US" if template_name == "jaspers_market_order_confirmation_v1" else "en"
+    template_lang = os.environ.get("WHATSAPP_TEMPLATE_LANG", default_lang).strip() or default_lang
     to_digits = phone_e164.lstrip("+")
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
     if template_name:
+        param1 = re.sub(r"\s+", " ", f"{brand_name}: {title}").strip()[:120]
+        param2 = re.sub(r"\s+", " ", f"{body} {tracking_url or ''}").strip()[:500]
         params = [
-            {"type": "text", "text": f"{brand_name}: {title}"[:120]},
-            {"type": "text", "text": (f"{body} {tracking_url or ''}").strip()[:500]},
+            {"type": "text", "text": param1 or "Veggie Vendor"},
+            {"type": "text", "text": param2 or "-"},
         ]
         payload: dict[str, Any] = {
             "messaging_product": "whatsapp",
