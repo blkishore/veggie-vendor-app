@@ -372,11 +372,13 @@ def _build_checkpointer(sqlite_path: str | None = None):
         try:
             parent_dir = os.path.dirname(os.path.abspath(sqlite_path))
             os.makedirs(parent_dir, exist_ok=True)
-            conn = sqlite3.connect(sqlite_path, check_same_thread=False)
+            conn = sqlite3.connect(sqlite_path, timeout=30.0, check_same_thread=False)
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("PRAGMA journal_mode=WAL")
             checkpointer = SqliteSaver(conn)
             checkpointer.setup()
             return checkpointer
-        except OSError:
+        except (OSError, sqlite3.Error):
             return MemorySaver()
     return MemorySaver()
 

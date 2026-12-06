@@ -136,6 +136,17 @@ def test_checkpoint_database_creates_missing_parent_directory(tmp_path, monkeypa
     fallback = _build_checkpointer("/forbidden/instance/copilot.sqlite")
     assert fallback is not None
 
+    # sqlite3 OperationalError (e.g., locked DB) also falls back cleanly
+    monkeypatch.undo()
+    import sqlite3 as _sqlite3
+
+    def _locked(*_args, **_kwargs):
+        raise _sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(_sqlite3, "connect", _locked)
+    locked_fallback = _build_checkpointer(str(tmp_path / "locked" / "copilot.sqlite"))
+    assert locked_fallback is not None
+
 
 def test_anomaly_detection_eval_harness_and_flask_endpoints(client, app, seeded):
     vendor_headers = _login(client, "9000000000", "vendorpass")
