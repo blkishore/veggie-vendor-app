@@ -1,9 +1,11 @@
 """Golden-dataset evaluation harness measuring ProductMatcher NLP Precision/Recall/F1,
 Hybrid RAG Hit@3/MRR, Text-to-SQL safety & accuracy, and PII masking rate."""
+from datetime import datetime, timezone
 import time
 
 from anomaly_detector import backtest_forecaster
-from knowledge_rag import hybrid_search
+from knowledge_rag import get_embedding_backend, hybrid_search
+from llm_provider import get_active_model, get_active_provider
 from pii_guard import mask_pii
 from product_matcher import ProductMatcher
 from text_to_sql import run_three_tier_text_to_sql
@@ -103,6 +105,13 @@ def run_evaluation_suite(vendor_id: int | None = None) -> dict:
     forecast_metrics = backtest_forecaster(vendor_id) if vendor_id is not None else None
 
     return {
+        "provenance": {
+            "evaluation_version": 1,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "llm_provider": get_active_provider(),
+            "llm_model": get_active_model(),
+            "rag_embedding_backend": get_embedding_backend(),
+        },
         "nlp_matching": {
             "cases": len(GOLDEN_NLP_CASES),
             "precision": precision,

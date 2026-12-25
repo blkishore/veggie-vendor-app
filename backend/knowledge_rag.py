@@ -2,15 +2,19 @@
 Reciprocal Rank Fusion (RRF), supporting PostgreSQL pgvector in Docker and
 zero-dependency SQLite/pure-Python locally."""
 import hashlib
+import json
 import math
+import os
 import re
 from typing import Iterable
 
 from sqlalchemy import text
 
 from models import KnowledgeChunk, db
+from pii_guard import mask_pii
 
 EMBEDDING_DIM = 128
+BEDROCK_EMBEDDING_DIM = 256
 
 PRODUCE_KNOWLEDGE_DOCS = [
     {
@@ -114,6 +118,48 @@ def compute_text_embedding(text_val: str, dim: int = EMBEDDING_DIM) -> list[floa
     return vec
 
 
+def get_embedding_backend() -> dict[str, str | int]:
+    model_id = os.environ.get("BEDROCK_EMBEDDING_MODEL_ID", "").strip()
+    if model_id:
+        return {
+            "provider": "aws_bedrock",
+            "model": model_id,
+            "dimension": BEDROCK_EMBEDDING_DIM,
+        }
+    return {"provider": "local_hash", "model": "character-word-hash", "dimension": EMBEDDING_DIM}
+
+
+def compute_embedding(text_val: str) -> list[float]:
+    """Create a semantic Bedrock embedding when configured, otherwise use the local vectorizer."""
+    backend = get_embedding_backend()
+    if backend["provider"] == "local_hash":
+        return compute_text_embedding(text_val)
+
+    import boto3
+
+    masked_text, _ = mask_pii(text_val)
+    client = boto3.client("bedrock-runtime", region_name=os.environ.get("AWS_REGION", "us-east-1"))
+    response = client.invoke_model(
+        modelId=str(backend["model"]),
+        body=json.dumps({
+            "inputText": masked_text,
+            "dimensions": BEDROCK_EMBEDDING_DIM,
+            "normalize": True,
+        }),
+    )
+    payload = json.loads(response["body"].read().decode("utf-8"))
+    embedding = payload.get("embedding")
+    if (
+        not isinstance(embedding, list)
+        or len(embedding) != BEDROCK_EMBEDDING_DIM
+        or any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in embedding)
+    ):
+        raise ValueError(
+            f"Bedrock embedding response must contain {BEDROCK_EMBEDDING_DIM} finite numeric values"
+        )
+    return [float(value) for value in embedding]
+
+
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0
@@ -135,24 +181,52 @@ def _keyword_score(query: str, content: str) -> float:
 
 
 def seed_knowledge_base() -> int:
-    """Populate KnowledgeChunk rows idempotently if empty."""
-    if KnowledgeChunk.query.first() is not None:
+    """Seed built-in knowledge and refresh vectors when the configured backend changes."""
+    chunks = KnowledgeChunk.query.order_by(KnowledgeChunk.id.asc()).all()
+    dimension = int(get_embedding_backend()["dimension"])
+    if chunks and all(len(chunk.embedding or []) == dimension for chunk in chunks):
         return 0
 
-    added = 0
-    for doc in PRODUCE_KNOWLEDGE_DOCS:
-        for idx, chunk in enumerate(chunk_text(doc["body"])):
-            emb = compute_text_embedding(f"{doc['title']} {chunk}")
-            row = KnowledgeChunk(
-                doc_id=doc["doc_id"],
-                chunk_index=idx,
-                title=doc["title"],
-                category=doc["category"],
-                content=chunk,
-                embedding=emb,
+    if chunks:
+        embeddings = [
+            compute_embedding(f"{chunk.title} {chunk.content}")
+            for chunk in chunks
+        ]
+        for chunk, embedding in zip(chunks, embeddings):
+            chunk.embedding = embedding
+        added = 0
+    else:
+        rows = []
+        for doc in PRODUCE_KNOWLEDGE_DOCS:
+            for idx, chunk_text_value in enumerate(chunk_text(doc["body"])):
+                rows.append(KnowledgeChunk(
+                    doc_id=doc["doc_id"],
+                    chunk_index=idx,
+                    title=doc["title"],
+                    category=doc["category"],
+                    content=chunk_text_value,
+                    embedding=compute_embedding(f"{doc['title']} {chunk_text_value}"),
+                ))
+        db.session.add_all(rows)
+        chunks = rows
+        added = len(rows)
+
+    db.session.flush()
+    if db.engine.dialect.name == "postgresql":
+        vector_column = (
+            "embedding_vec_256"
+            if dimension == BEDROCK_EMBEDDING_DIM
+            else "embedding_vec"
+        )
+        for chunk in chunks:
+            vector_literal = "[" + ",".join(str(value) for value in chunk.embedding) + "]"
+            db.session.execute(
+                text(
+                    f"UPDATE knowledge_chunks SET {vector_column} = CAST(:vec AS vector) "
+                    "WHERE id = :id"
+                ),
+                {"vec": vector_literal, "id": chunk.id},
             )
-            db.session.add(row)
-            added += 1
     db.session.commit()
     return added
 
@@ -175,18 +249,23 @@ def hybrid_search(query: str, top_k: int = 3) -> list[dict]:
     """Run hybrid dense + full-text search with RRF and return ranked citations.
     Uses PostgreSQL pgvector + tsvector when available, with SQLite/Python parity."""
     seed_knowledge_base()
-    q_emb = compute_text_embedding(query)
+    q_emb = compute_embedding(query)
 
     dialect = db.engine.dialect.name
     if dialect == "postgresql":
         try:
             vec_literal = "[" + ",".join(str(x) for x in q_emb) + "]"
+            vector_column = (
+                "embedding_vec_256"
+                if len(q_emb) == BEDROCK_EMBEDDING_DIM
+                else "embedding_vec"
+            )
             sql = text(
-                """
+                f"""
                 WITH dense AS (
-                    SELECT id, ROW_NUMBER() OVER (ORDER BY embedding_vec <=> CAST(:vec AS vector)) AS r
+                    SELECT id, ROW_NUMBER() OVER (ORDER BY {vector_column} <=> CAST(:vec AS vector)) AS r
                     FROM knowledge_chunks
-                    WHERE embedding_vec IS NOT NULL
+                    WHERE {vector_column} IS NOT NULL
                     LIMIT 20
                 ),
                 sparse AS (

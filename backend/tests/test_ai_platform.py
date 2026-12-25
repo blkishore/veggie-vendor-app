@@ -4,8 +4,10 @@ anomaly detection, eval harness, scheduler, and PySpark/Python ETL."""
 import asyncio
 import csv
 from datetime import date, timedelta
+import json
 import os
 import sys
+from types import SimpleNamespace
 
 import httpx
 
@@ -15,7 +17,7 @@ if ROOT_DIR not in sys.path:
 
 from anomaly_detector import backtest_forecaster, detect_vendor_anomalies  # noqa: E402
 from eval_harness import run_evaluation_suite  # noqa: E402
-from knowledge_rag import hybrid_search  # noqa: E402
+from knowledge_rag import compute_embedding, get_embedding_backend, hybrid_search, seed_knowledge_base  # noqa: E402
 from langgraph_agent import (  # noqa: E402
     _build_checkpointer,
     compile_copilot_graph,
@@ -76,6 +78,58 @@ def test_hybrid_rag_and_three_tier_text_to_sql(app, seeded):
         blocked = run_three_tier_text_to_sql("DROP TABLE orders; SELECT 1", seeded["vendor_id"])
         assert blocked["ok"] is False
         assert blocked["tier"] == "guardrail_blocked"
+
+
+def test_bedrock_embeddings_are_masked_validated_and_refresh_existing_chunks(app, monkeypatch):
+    requests = []
+
+    class _Body:
+        def read(self):
+            return json.dumps({"embedding": [0.25] * 256}).encode("utf-8")
+
+    class _Client:
+        def invoke_model(self, **kwargs):
+            requests.append(kwargs)
+            return {"body": _Body()}
+
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda *args, **kwargs: _Client()))
+
+    # Seed with the offline model first, then switch to Bedrock and verify a full re-embedding.
+    with app.app_context():
+        seed_knowledge_base()
+        monkeypatch.setenv("BEDROCK_EMBEDDING_MODEL_ID", "amazon.titan-embed-text-v2:0")
+        embedding = compute_embedding("Contact 9840000002 about tomato storage")
+        assert len(embedding) == 256
+        assert get_embedding_backend()["provider"] == "aws_bedrock"
+        request = json.loads(requests[0]["body"])
+        assert request["dimensions"] == 256
+        assert "<PHONE_NUMBER>" in request["inputText"]
+
+        seed_knowledge_base()
+        from models import KnowledgeChunk
+
+        chunks = KnowledgeChunk.query.all()
+        assert chunks
+        assert all(len(chunk.embedding) == 256 for chunk in chunks)
+
+
+def test_bedrock_embedding_rejects_malformed_provider_response(monkeypatch):
+    class _Body:
+        def read(self):
+            return json.dumps({"embedding": [0.1, 0.2]}).encode("utf-8")
+
+    class _Client:
+        def invoke_model(self, **_kwargs):
+            return {"body": _Body()}
+
+    monkeypatch.setenv("BEDROCK_EMBEDDING_MODEL_ID", "amazon.titan-embed-text-v2:0")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda *args, **kwargs: _Client()))
+
+    import pytest
+
+    with pytest.raises(ValueError, match="256 finite numeric values"):
+        compute_embedding("tomato storage")
 
 
 def test_langgraph_routing_and_hitl_interrupt_resume(app, seeded):
@@ -179,6 +233,10 @@ def test_anomaly_detection_eval_harness_and_flask_endpoints(client, app, seeded)
     eval_resp = client.get(f"/api/vendors/{seeded['vendor_id']}/eval", headers=vendor_headers)
     assert eval_resp.status_code == 200
     eval_body = eval_resp.get_json()
+    assert eval_body["provenance"]["evaluation_version"] == 1
+    assert eval_body["provenance"]["llm_provider"] == "deterministic"
+    assert eval_body["provenance"]["llm_model"] == "local-rule-composer"
+    assert eval_body["provenance"]["rag_embedding_backend"]["provider"] == "local_hash"
     assert eval_body["nlp_matching"]["f1"] == 1.0
     assert eval_body["hybrid_rag"]["hit_at_3"] == 1.0
     assert eval_body["text_to_sql"]["accuracy_and_safety_rate"] == 1.0

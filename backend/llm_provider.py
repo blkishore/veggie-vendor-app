@@ -23,6 +23,25 @@ def get_active_provider() -> str:
     return "deterministic"
 
 
+def get_active_model() -> str:
+    provider = get_active_provider()
+    defaults = {
+        "gemini": "gemini-2.5-flash",
+        "bedrock": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "ollama": "qwen2.5-coder:3b",
+        "openai": "gpt-4o-mini",
+        "deterministic": "local-rule-composer",
+    }
+    env_keys = {
+        "gemini": "GEMINI_MODEL",
+        "bedrock": "BEDROCK_MODEL_ID",
+        "ollama": "OLLAMA_MODEL",
+        "openai": "OPENAI_MODEL",
+    }
+    model = os.environ.get(env_keys.get(provider, ""), "").strip()
+    return model or defaults.get(provider, provider)
+
+
 def generate_text(
     system_prompt: str,
     user_prompt: str,

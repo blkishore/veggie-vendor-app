@@ -234,3 +234,9 @@ By default, `POST /api/vendors/<id>/assistant` answers deterministically from li
 - **Local Ollama:** `OLLAMA_URL=http://127.0.0.1:11434` + `OLLAMA_MODEL=qwen2.5-coder:3b` (matching [config.yaml](config.yaml))
 - **AWS Bedrock:** `BEDROCK_MODEL_ID` + AWS credentials
 - **OpenAI-compatible:** `OPENAI_API_KEY` + `OPENAI_MODEL`
+
+### Optional semantic RAG embeddings
+
+Hybrid RAG uses the deterministic local hash embedder by default. To use Amazon Titan Text Embeddings V2, set `BEDROCK_EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0` and configure AWS credentials plus `AWS_REGION`. The integration requests 256-dimensional normalized vectors, masks phone/email/UPI patterns before sending text to Bedrock, and reports provider errors rather than silently reverting to local vectors. Existing knowledge chunks are re-embedded when switching between the local 128-dimensional and Bedrock 256-dimensional backends. PostgreSQL deployments apply the matching `embedding_vec_256` column migration automatically; SQLite/Turso keep vectors in the JSON column.
+
+The evaluation response includes provider and evaluation-version provenance. The PySpark and Python ETL runners validate required columns, dates, IDs, and non-negative numeric inputs; each writes a `.provenance.json` sidecar containing the input SHA-256, row count, run timestamp, and quality-check results.

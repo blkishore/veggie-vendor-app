@@ -9,6 +9,7 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-at-least-32-bytes-long"
 os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["LLM_PROVIDER"] = "deterministic"
+os.environ["BEDROCK_EMBEDDING_MODEL_ID"] = ""
 
 import pytest
 from datetime import date, timedelta
