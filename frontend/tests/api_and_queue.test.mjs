@@ -106,6 +106,21 @@ test("api.streamAssistant parses SSE frames (step, trace, answer, done)", async 
   }
 });
 
+test("api.streamAssistant maps network failures to a friendly ApiError", async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    await assert.rejects(
+      () => api.streamAssistant(1, "How did today go?", () => {}),
+      (err) => err instanceof ApiError && /connect/i.test(err.message)
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 test("offlineQueue retains failed entries on partial flush failure and survives corrupt storage", async () => {
   const store = installMemoryStorage();
   store.set("veggie_pending_stock_queue", "{not-valid-json");

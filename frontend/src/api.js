@@ -287,14 +287,22 @@ export const api = {
       body: JSON.stringify({ thread_id: threadId, approved, token_paid: tokenPaid }),
     }),
   streamAssistant: async (vendorId, question, onEvent) => {
-    const res = await fetch(`${BASE}/vendors/${vendorId}/assistant/stream`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-      },
-      body: JSON.stringify({ question }),
-    });
+    let res;
+    try {
+      res = await fetch(`${BASE}/vendors/${vendorId}/assistant/stream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({ question }),
+      });
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw new ApiError("We couldn't connect to the service. Check your connection and try again.");
+      }
+      throw error;
+    }
     if (!res.ok) {
       let body = null;
       try { body = await res.json(); } catch {}
